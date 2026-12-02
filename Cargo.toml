@@ -1,0 +1,68 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/daemon",
+    "crates/tui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/tofangstz/berth-deploy-tools"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json_comments = "0.2"
+schemars = { version = "0.8", features = ["preserve_order"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.8"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+base64 = "0.22"
+regex = "1"
+tempfile = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+ratatui = "0.29"
+crossterm = "0.28"
+croner = "2"
+age = { version = "0.11", features = ["armor"] }
+pem = "3"
+x509-parser = "0.16"
+quick-xml = "0.37"
+futures-util = "0.3"
+url = "2"
+unicode-width = "0.2"
+
+[package]
+name = "berth-deploy-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Multi-project Docker Compose deployment daemon, Ratatui TUI, and CLI for Ubuntu servers"
+
+[[bin]]
+name = "berth-deploy"
+path = "src/main.rs"
+
+[dependencies]
+berth-core = { path = "crates/core" }
+berth-daemon = { path = "crates/daemon" }
+berth-tui = { path = "crates/tui" }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true

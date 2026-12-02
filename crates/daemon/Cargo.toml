@@ -1,0 +1,33 @@
+[package]
+name = "berth-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+berth-core = { path = "../core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+reqwest.workspace = true
+rand.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+base64.workspace = true
+croner.workspace = true
+age.workspace = true
+pem.workspace = true
+x509-parser.workspace = true
+quick-xml.workspace = true
+futures-util.workspace = true
+url.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+rcgen = "0.13"

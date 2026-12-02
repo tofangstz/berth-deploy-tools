@@ -1,0 +1,902 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "BackupScheduleConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "dbCron": {
+          "default": "0 3 * * *",
+          "description": "5-field cron expression for database backups (e.g. `\"0 3 * * *\"`).",
+          "type": "string"
+        },
+        "verifyCron": {
+          "default": "30 4 * * 0",
+          "description": "5-field cron expression for Sunday temp-DB restore verification (e.g. `\"30 4 * * 0\"`).",
+          "type": "string"
+        },
+        "volumeCron": {
+          "default": "0 4 * * 5",
+          "description": "5-field cron expression for volume backups (e.g. `\"0 4 * * 5\"`).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "BackupsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "offsite": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InheritOrOff_for_OffsiteConfig"
+            }
+          ],
+          "default": "inherit"
+        },
+        "retention": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InheritOrOff_for_RetentionConfig"
+            }
+          ],
+          "default": "inherit"
+        },
+        "schedule": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InheritOrOff_for_BackupScheduleConfig"
+            }
+          ],
+          "default": "inherit"
+        }
+      },
+      "type": "object"
+    },
+    "CommandBackupSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "dumpCommand": {
+          "description": "Command executed inside `service` writing backup bytes to stdout.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "restoreCommand": {
+          "description": "Command executed inside `service` reading backup bytes from stdin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "service": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dumpCommand",
+        "name",
+        "restoreCommand",
+        "service"
+      ],
+      "type": "object"
+    },
+    "DeployConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "buildEnv": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Extra environment variables passed to `docker compose build` (supports `{{git.shortSha}}`, `{{git.sha}}`).",
+          "type": "object"
+        },
+        "healthTimeoutSecs": {
+          "default": 180,
+          "description": "Maximum seconds to wait for the new `rolloutService` container to become healthy.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "keepImages": {
+          "default": 3,
+          "description": "Number of tagged app images kept locally for instant rollback.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "preStartJobs": {
+          "default": [],
+          "description": "One-shot Compose services (e.g. `migrate`, `storage-init`) run before swapping `rolloutService`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rolloutService": {
+          "description": "Primary application service rolled out with zero-downtime scale-up/swap.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rolloutService"
+      ],
+      "type": "object"
+    },
+    "EnvScope": {
+      "oneOf": [
+        {
+          "description": "Changes dirty the applied fingerprint and require an Apply/redeploy.",
+          "enum": [
+            "stack"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Only read by operational scripts/tasks; never triggers Apply needed.",
+          "enum": [
+            "script"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "EnvVarKind": {
+      "enum": [
+        "domain",
+        "required",
+        "url",
+        "secret",
+        "password",
+        "enum",
+        "int",
+        "default",
+        "optional",
+        "registry",
+        "derived"
+      ],
+      "type": "string"
+    },
+    "EnvVarSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "description": "Byte length for generated hex secrets when `kind == \"secret\"` (defaults to 32).",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "example": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "default": "General",
+          "type": "string"
+        },
+        "immutableAfterInit": {
+          "default": false,
+          "description": "If true, refuses auto-regeneration once project storage is initialized (e.g. `POSTGRES_PASSWORD`).",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/EnvVarKind"
+        },
+        "minLength": {
+          "description": "Minimum character length for `secret` or `password`.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scope": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EnvScope"
+            }
+          ],
+          "default": "stack"
+        },
+        "sensitive": {
+          "description": "Override secret masking (auto-detected for `secret`/`password` and `*SECRET|PASSWORD|KEY|TOKEN`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "template": {
+          "description": "Interpolation template when `kind == \"derived\"`, e.g. `\"https://{{KEY}}@{{DOMAIN}}/1\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "Allowed values when `kind == \"enum\"`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "HealthCheckSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedStatus": {
+          "default": 200,
+          "description": "Expected HTTP status code (defaults to 200).",
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "description": "URL template supporting `{{ENV.<KEY>}}` interpolation.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "IngressConfig": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Project has no HTTP ingress (worker, bot, internal service).",
+          "properties": {
+            "mode": {
+              "enum": [
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Route traffic through the shared edge Caddy container.",
+          "properties": {
+            "caddyTemplate": {
+              "description": "Path to the project's Caddyfile template relative to repo root.",
+              "type": "string"
+            },
+            "domains": {
+              "default": [],
+              "description": "`.env` keys holding hostnames served by this project (used for certs, health checks, validation).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "expose": {
+              "description": "Compose services attached to the shared `berth_edge` network as `<project>--<service>`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "healthChecks": {
+              "default": [],
+              "description": "HTTP(S) endpoints probed during post-deploy verification and hourly health monitoring.",
+              "items": {
+                "$ref": "#/definitions/HealthCheckSpec"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "enum": [
+                "caddy"
+              ],
+              "type": "string"
+            },
+            "tlsModeEnv": {
+              "description": "Optional `.env` key controlling TLS mode (`auto` vs `files`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "caddyTemplate",
+            "expose",
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "InheritOrOffKeyword": {
+      "description": "Explicit `\"inherit\"` or `\"off\"` keyword for server-defaulted capabilities.",
+      "enum": [
+        "inherit",
+        "off"
+      ],
+      "type": "string"
+    },
+    "InheritOrOff_for_BackupScheduleConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/InheritOrOffKeyword"
+        },
+        {
+          "$ref": "#/definitions/BackupScheduleConfig"
+        }
+      ],
+      "description": "Either `\"inherit\"` (use server.jsonc defaults), `\"off\"`, or a per-project override `T`."
+    },
+    "InheritOrOff_for_NotificationConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/InheritOrOffKeyword"
+        },
+        {
+          "$ref": "#/definitions/NotificationConfig"
+        }
+      ],
+      "description": "Either `\"inherit\"` (use server.jsonc defaults), `\"off\"`, or a per-project override `T`."
+    },
+    "InheritOrOff_for_OffsiteConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/InheritOrOffKeyword"
+        },
+        {
+          "$ref": "#/definitions/OffsiteConfig"
+        }
+      ],
+      "description": "Either `\"inherit\"` (use server.jsonc defaults), `\"off\"`, or a per-project override `T`."
+    },
+    "InheritOrOff_for_RetentionConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/InheritOrOffKeyword"
+        },
+        {
+          "$ref": "#/definitions/RetentionConfig"
+        }
+      ],
+      "description": "Either `\"inherit\"` (use server.jsonc defaults), `\"off\"`, or a per-project override `T`."
+    },
+    "NotificationConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "chatId": {
+          "description": "Optional Telegram chat ID (when set, sends Telegram `sendMessage` payload).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Generic webhook URL (POST JSON `{text, project, severity, ...}`) OR Telegram Bot API URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "OffKeyword": {
+      "description": "Explicit `\"off\"` keyword used in unions so projects intentionally opt out.",
+      "enum": [
+        "off"
+      ],
+      "type": "string"
+    },
+    "OffOr_for_PostgresConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/OffKeyword"
+        },
+        {
+          "$ref": "#/definitions/PostgresConfig"
+        }
+      ],
+      "description": "Either `\"off\"` or a concrete configuration object `T`."
+    },
+    "OffsiteConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "accessKey": {
+          "description": "Env var name or literal access key (prefer server.jsonc or env indirection).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "envPassphrase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pathStyle": {
+          "default": true,
+          "type": "boolean"
+        },
+        "prefix": {
+          "default": "",
+          "type": "string"
+        },
+        "region": {
+          "default": "auto",
+          "type": "string"
+        },
+        "secretKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bucket",
+        "endpoint"
+      ],
+      "type": "object"
+    },
+    "PostgresConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "type": "string"
+        },
+        "passwordEnv": {
+          "description": "`.env` variable containing the PostgreSQL password.",
+          "type": "string"
+        },
+        "pgweb": {
+          "default": false,
+          "description": "Whether the `pgweb` profile service is available in this project's Compose file.",
+          "type": "boolean"
+        },
+        "service": {
+          "type": "string"
+        },
+        "stepLedger": {
+          "default": true,
+          "description": "Whether deploy step execution records are stored in Postgres `deploy_step` table.",
+          "type": "boolean"
+        },
+        "user": {
+          "type": "string"
+        },
+        "volume": {
+          "description": "Logical volume key in Compose (combined as `<project>_<volume>` when checking initialization).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "database",
+        "passwordEnv",
+        "service",
+        "user",
+        "volume"
+      ],
+      "type": "object"
+    },
+    "ProjectMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "default": "main",
+          "description": "Git branch tracked on this server.",
+          "type": "string"
+        },
+        "composeFile": {
+          "default": "compose.prod.yaml",
+          "description": "Path to the production Docker Compose file relative to repo root.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique lowercase slug for this project (used for container prefixes, Caddy sites, backups).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RetentionConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "localDbKeep": {
+          "default": 14,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "localVolumeKeep": {
+          "default": 6,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offsiteDbKeep": {
+          "default": 30,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offsiteVolumeKeep": {
+          "default": 8,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "StorageConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "default": [],
+          "description": "Optional custom dump/restore command hooks for other stateful services (Redis, RabbitMQ, Mongo, etc.).",
+          "items": {
+            "$ref": "#/definitions/CommandBackupSpec"
+          },
+          "type": "array"
+        },
+        "postgres": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OffOr_for_PostgresConfig"
+            }
+          ],
+          "description": "Managed PostgreSQL integration (`\"off\"` or config object)."
+        },
+        "volumes": {
+          "default": [],
+          "description": "Named Docker volumes archived as `.tar.gz` during volume backups.",
+          "items": {
+            "$ref": "#/definitions/VolumeBackupSpec"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "postgres"
+      ],
+      "type": "object"
+    },
+    "TaskArgSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TaskValueKind"
+            }
+          ],
+          "default": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TaskFlagSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/TaskValueKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TaskRunSpec": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "`docker compose run --rm <service> <command...>`",
+          "properties": {
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "composeRun"
+              ],
+              "type": "string"
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "service": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "kind",
+            "service"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`docker compose exec -T <service> <command...>`",
+          "properties": {
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "composeExec"
+              ],
+              "type": "string"
+            },
+            "service": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "kind",
+            "service"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Execute parameterized psql SQL against the project's managed Postgres DB.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "postgresSql"
+              ],
+              "type": "string"
+            },
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "sql"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TaskSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "allowInSteps": {
+          "default": false,
+          "type": "boolean"
+        },
+        "args": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/TaskArgSpec"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "flags": {
+          "additionalProperties": {
+            "$ref": "#/definitions/TaskFlagSpec"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "run": {
+          "$ref": "#/definitions/TaskRunSpec"
+        }
+      },
+      "required": [
+        "description",
+        "run"
+      ],
+      "type": "object"
+    },
+    "TaskValueKind": {
+      "enum": [
+        "string",
+        "email",
+        "int",
+        "bool"
+      ],
+      "type": "string"
+    },
+    "VolumeBackupSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Short backup artifact prefix (e.g. `media` -> `vol-media-<stamp>.tar.gz`).",
+          "type": "string"
+        },
+        "volume": {
+          "description": "Logical volume name in Compose (actual Docker volume `<project>_<volume>`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "volume"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Root project manifest (`deploy.jsonc`).",
+  "properties": {
+    "$schema": {
+      "description": "Optional JSON Schema URL for editor validation and autocomplete.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "backups": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/BackupsConfig"
+        }
+      ],
+      "default": {
+        "offsite": "inherit",
+        "retention": "inherit",
+        "schedule": "inherit"
+      },
+      "description": "Backup schedule, retention, and off-site S3 configuration."
+    },
+    "deploy": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/DeployConfig"
+        }
+      ],
+      "description": "Rollout and image lifecycle settings."
+    },
+    "env": {
+      "additionalProperties": {
+        "$ref": "#/definitions/EnvVarSpec"
+      },
+      "default": {},
+      "description": "Typed `.env` variable schema.",
+      "type": "object"
+    },
+    "ingress": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/IngressConfig"
+        }
+      ],
+      "description": "Edge ingress & TLS settings (`\"mode\": \"caddy\"` or `\"mode\": \"off\"`)."
+    },
+    "notifications": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/InheritOrOff_for_NotificationConfig"
+        }
+      ],
+      "default": "inherit",
+      "description": "Alert notifications (`\"inherit\"`, `\"off\"`, or per-project webhook/Telegram)."
+    },
+    "project": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProjectMeta"
+        }
+      ],
+      "description": "Core project identity and Compose settings."
+    },
+    "schemaVersion": {
+      "description": "Manifest schema version (currently 1).",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "storage": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/StorageConfig"
+        }
+      ],
+      "description": "Stateful storage backup & database integrations."
+    },
+    "tasks": {
+      "additionalProperties": {
+        "$ref": "#/definitions/TaskSpec"
+      },
+      "default": {},
+      "description": "Declarative operator and deploy-step tasks.",
+      "type": "object"
+    }
+  },
+  "required": [
+    "deploy",
+    "ingress",
+    "project",
+    "schemaVersion",
+    "storage"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

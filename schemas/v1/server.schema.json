@@ -1,0 +1,303 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "BackupScheduleConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "dbCron": {
+          "default": "0 3 * * *",
+          "description": "5-field cron expression for database backups (e.g. `\"0 3 * * *\"`).",
+          "type": "string"
+        },
+        "verifyCron": {
+          "default": "30 4 * * 0",
+          "description": "5-field cron expression for Sunday temp-DB restore verification (e.g. `\"30 4 * * 0\"`).",
+          "type": "string"
+        },
+        "volumeCron": {
+          "default": "0 4 * * 5",
+          "description": "5-field cron expression for volume backups (e.g. `\"0 4 * * 5\"`).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NotificationConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "chatId": {
+          "description": "Optional Telegram chat ID (when set, sends Telegram `sendMessage` payload).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Generic webhook URL (POST JSON `{text, project, severity, ...}`) OR Telegram Bot API URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "OffsiteConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "accessKey": {
+          "description": "Env var name or literal access key (prefer server.jsonc or env indirection).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "envPassphrase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pathStyle": {
+          "default": true,
+          "type": "boolean"
+        },
+        "prefix": {
+          "default": "",
+          "type": "string"
+        },
+        "region": {
+          "default": "auto",
+          "type": "string"
+        },
+        "secretKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bucket",
+        "endpoint"
+      ],
+      "type": "object"
+    },
+    "RetentionConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "localDbKeep": {
+          "default": 14,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "localVolumeKeep": {
+          "default": 6,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offsiteDbKeep": {
+          "default": 30,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offsiteVolumeKeep": {
+          "default": 8,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ServerDefaults": {
+      "additionalProperties": false,
+      "properties": {
+        "backupMaxAgeHours": {
+          "default": 36,
+          "description": "Alert when a project's newest database backup is older than this many hours.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "certWarnDays": {
+          "default": 30,
+          "description": "Alert when a TLS certificate expires within this many days.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "diskWarnPercent": {
+          "default": 85,
+          "description": "Alert when root filesystem usage meets or exceeds this percentage.",
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "notifications": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NotificationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offsite": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OffsiteConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retention": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RetentionConfig"
+            }
+          ],
+          "default": {
+            "localDbKeep": 14,
+            "localVolumeKeep": 6,
+            "offsiteDbKeep": 30,
+            "offsiteVolumeKeep": 8
+          }
+        },
+        "schedule": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BackupScheduleConfig"
+            }
+          ],
+          "default": {
+            "dbCron": "0 3 * * *",
+            "verifyCron": "30 4 * * 0",
+            "volumeCron": "0 4 * * 5"
+          }
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "Server-wide configuration (`/etc/berth-deploy-tools/server.jsonc`).",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "caddyContainer": {
+      "default": "berth-edge-caddy",
+      "description": "Container name for the shared edge Caddy instance.",
+      "type": "string"
+    },
+    "caddyHttpPort": {
+      "default": 80,
+      "description": "Host HTTP port bound by shared edge Caddy (default 80).",
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "caddyHttpsPort": {
+      "default": 443,
+      "description": "Host HTTPS port bound by shared edge Caddy (default 443).",
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "caddyImage": {
+      "default": "caddy:2-alpine",
+      "description": "Docker image used for the shared edge Caddy container.",
+      "type": "string"
+    },
+    "dataDir": {
+      "default": "/var/lib/berth-deploy-tools",
+      "description": "Directory storing SQLite DB, logs, caddy config/certs, local backups, and SSH deploy keys.",
+      "type": "string"
+    },
+    "defaults": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ServerDefaults"
+        }
+      ],
+      "default": {
+        "backupMaxAgeHours": 36,
+        "certWarnDays": 30,
+        "diskWarnPercent": 85,
+        "retention": {
+          "localDbKeep": 14,
+          "localVolumeKeep": 6,
+          "offsiteDbKeep": 30,
+          "offsiteVolumeKeep": 8
+        },
+        "schedule": {
+          "dbCron": "0 3 * * *",
+          "verifyCron": "30 4 * * 0",
+          "volumeCron": "0 4 * * 5"
+        }
+      },
+      "description": "Server-wide defaults inherited by projects with `\"inherit\"`."
+    },
+    "edgeNetwork": {
+      "default": "berth_edge",
+      "description": "Shared external Docker network connecting edge Caddy to exposed project services.",
+      "type": "string"
+    },
+    "pgwebPortRange": {
+      "default": [
+        18081,
+        18180
+      ],
+      "description": "Loopback port range `[start, end]` used for ephemeral per-project `pgweb` instances.",
+      "items": [
+        {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "projectsDir": {
+      "default": "/srv/berth",
+      "description": "Directory where managed project repositories are cloned.",
+      "type": "string"
+    },
+    "schemaVersion": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "socketPath": {
+      "default": "/run/berth-deploy-tools/daemon.sock",
+      "description": "Unix domain socket path for client <-> daemon RPC.",
+      "type": "string"
+    }
+  },
+  "title": "ServerConfig",
+  "type": "object"
+}

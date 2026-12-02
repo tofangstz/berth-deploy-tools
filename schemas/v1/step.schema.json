@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "StepInvocation": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Positional/named task arguments.",
+          "type": "object"
+        },
+        "flags": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Named task flags.",
+          "type": "object"
+        },
+        "task": {
+          "description": "Name of a task declared in `deploy.jsonc` with `allowInSteps: true`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "A committed one-shot deploy step (`deploy/steps/<yyyymmdd>-<hhmm>-<slug>.jsonc`).",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "description": "Human-readable description of what this step changes and its impact.",
+      "type": "string"
+    },
+    "run": {
+      "description": "Ordered list of manifest tasks to invoke.",
+      "items": {
+        "$ref": "#/definitions/StepInvocation"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "description",
+    "run"
+  ],
+  "title": "StepFile",
+  "type": "object"
+}

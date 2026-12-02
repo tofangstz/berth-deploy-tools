@@ -1,0 +1,25 @@
+[Unit]
+Description=berth-deploy-tools multi-project Docker Compose deployment daemon
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=berth
+Group=berth
+SupplementaryGroups=docker
+RuntimeDirectory=berth-deploy-tools
+RuntimeDirectoryMode=0750
+StateDirectory=berth-deploy-tools
+StateDirectoryMode=0750
+ConfigurationDirectory=berth-deploy-tools
+ConfigurationDirectoryMode=0750
+ExecStart=/usr/local/bin/berth-deploy --config /etc/berth-deploy-tools/server.jsonc daemon
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

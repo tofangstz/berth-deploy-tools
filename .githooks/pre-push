@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.cargo/bin:$PATH"
+
+echo "[pre-push] Running cargo clippy..."
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "[pre-push] Running cargo test --workspace..."
+cargo test --workspace

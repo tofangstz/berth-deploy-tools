@@ -1,0 +1,45 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tofangstz/berth-deploy-tools/main/schemas/v1/server.schema.json",
+  "schemaVersion": 1,
+  "projectsDir": "/srv/berth",
+  "dataDir": "/var/lib/berth-deploy-tools",
+  "socketPath": "/run/berth-deploy-tools/daemon.sock",
+  "edgeNetwork": "berth_edge",
+  "caddyImage": "caddy:2-alpine",
+  "caddyContainer": "berth-edge-caddy",
+  "caddyHttpPort": 80,
+  "caddyHttpsPort": 443,
+  "pgwebPortRange": [18081, 18180],
+  "defaults": {
+    // Optional off-site S3-compatible backup target inherited by projects with "offsite": "inherit".
+    // "offsite": {
+    //   "endpoint": "https://<account-id>.r2.cloudflarestorage.com",
+    //   "bucket": "my-vps-backups",
+    //   "region": "auto",
+    //   "prefix": "vps-1",
+    //   "accessKey": "...",
+    //   "secretKey": "...",
+    //   "envPassphrase": "a-strong-passphrase-for-age-env-encryption",
+    //   "pathStyle": true
+    // },
+    "schedule": {
+      "dbCron": "0 3 * * *",
+      "volumeCron": "0 4 * * 5",
+      "verifyCron": "30 4 * * 0"
+    },
+    "retention": {
+      "localDbKeep": 14,
+      "localVolumeKeep": 6,
+      "offsiteDbKeep": 30,
+      "offsiteVolumeKeep": 8
+    },
+    // Optional webhook or Telegram Bot notifications inherited by projects with "notifications": "inherit".
+    // "notifications": {
+    //   "url": "https://api.telegram.org/bot<TOKEN>/sendMessage",
+    //   "chatId": "<CHAT_ID>"
+    // },
+    "diskWarnPercent": 85,
+    "certWarnDays": 30,
+    "backupMaxAgeHours": 36
+  }
+}

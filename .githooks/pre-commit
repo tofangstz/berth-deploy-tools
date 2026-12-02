@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.cargo/bin:$PATH"
+
+echo "[pre-commit] Checking Rust formatting..."
+cargo fmt --all -- --check

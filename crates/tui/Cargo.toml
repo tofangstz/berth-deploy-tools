@@ -1,0 +1,21 @@
+[package]
+name = "berth-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+berth-core = { path = "../core" }
+berth-daemon = { path = "../daemon" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+base64.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
