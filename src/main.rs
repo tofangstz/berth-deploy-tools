@@ -306,12 +306,13 @@ async fn main() -> Result<()> {
                     return Ok(());
                 }
                 println!(
-                    "Project: {}  branch={}  deployed={}  head={}  behind={}  env_errors={}  apply_needed={}",
+                    "Project: {}  branch={}  deployed={}  head={}  behind={}  pending_steps={}  env_errors={}  apply_needed={}",
                     d.summary.name,
                     d.summary.branch,
                     d.summary.deployed_sha.as_deref().unwrap_or("none"),
                     d.summary.current_sha.as_deref().unwrap_or("-"),
                     d.summary.incoming_commits,
+                    d.summary.pending_steps,
                     d.summary.env_errors,
                     d.summary.env_apply_needed
                 );
@@ -355,10 +356,11 @@ async fn main() -> Result<()> {
                 );
                 for p in projs {
                     println!(
-                        "  - {:<20} deployed={:<8} behind={:<3} services={} env_err={} apply_needed={}",
+                        "  - {:<20} deployed={:<8} behind={:<3} steps={:<2} services={} env_err={} apply_needed={}",
                         p.name,
                         p.deployed_sha.as_deref().unwrap_or("none"),
                         p.incoming_commits,
+                        p.pending_steps,
                         p.services.len(),
                         p.env_errors,
                         p.env_apply_needed

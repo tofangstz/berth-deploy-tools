@@ -144,14 +144,6 @@ pub fn tidy_and_fill(
     for (key, spec) in &manifest.env {
         let is_missing = values.get(key).map(|v| v.trim().is_empty()).unwrap_or(true);
         match spec.kind {
-            EnvVarKind::Default | EnvVarKind::Enum => {
-                if is_missing {
-                    if let Some(def) = &spec.default {
-                        values.insert(key.clone(), def.clone());
-                        report.filled_defaults.push(key.clone());
-                    }
-                }
-            }
             EnvVarKind::Secret if is_missing => {
                 if spec.immutable_after_init && storage_initialized {
                     report.skipped_immutable.push(key.clone());
@@ -159,6 +151,13 @@ pub fn tidy_and_fill(
                     let bytes = spec.bytes.unwrap_or(32);
                     values.insert(key.clone(), generate_hex_secret(bytes));
                     report.generated_secrets.push(key.clone());
+                }
+            }
+            EnvVarKind::Secret | EnvVarKind::Password | EnvVarKind::Derived => {}
+            _ if is_missing => {
+                if let Some(def) = spec.default.as_deref().filter(|d| !d.trim().is_empty()) {
+                    values.insert(key.clone(), def.to_string());
+                    report.filled_defaults.push(key.clone());
                 }
             }
             _ => {}
@@ -323,10 +322,10 @@ pub fn validate_env(
                 }
             }
             EnvVarKind::Int => match val.parse::<i64>() {
-                Ok(n) if n > 0 => {}
+                Ok(n) if n >= 0 => {}
                 _ => errors.push(EnvValidationError {
                     key: key.clone(),
-                    message: "must be a positive integer".into(),
+                    message: "must be a non-negative integer".into(),
                 }),
             },
             EnvVarKind::Derived => {
@@ -478,7 +477,8 @@ mod tests {
                 "POSTGRES_PASSWORD": { "kind": "secret", "bytes": 16, "immutableAfterInit": true, "group": "Database" },
                 "PUBLIC_KEY": { "kind": "secret", "bytes": 8, "group": "Errors" },
                 "SENTRY_DSN": { "kind": "derived", "template": "https://{{PUBLIC_KEY}}@{{DOMAIN}}/1", "group": "Errors" },
-                "ALERT_WEBHOOK": { "kind": "optional", "scope": "script", "group": "Alerts" }
+                "ALERT_WEBHOOK": { "kind": "optional", "scope": "script", "group": "Alerts" },
+                "SYNC_MINUTES": { "kind": "int", "default": "30", "group": "Feed" }
               }
             }"#,
         )
@@ -493,6 +493,8 @@ mod tests {
 
         let rep = tidy_and_fill(&mut vals, &m, false);
         assert_eq!(vals.get("TLS_MODE").unwrap(), "auto");
+        assert_eq!(vals.get("SYNC_MINUTES").unwrap(), "30");
+        assert!(rep.filled_defaults.contains(&"SYNC_MINUTES".to_string()));
         assert_eq!(vals.get("POSTGRES_PASSWORD").unwrap().len(), 32);
         assert!(vals
             .get("SENTRY_DSN")
@@ -500,6 +502,21 @@ mod tests {
             .ends_with("@app.mysite.dev/1"));
         assert!(rep.skipped_immutable.is_empty());
         assert!(validate_env(&vals, &m).is_empty());
+    }
+
+    #[test]
+    fn int_validation_allows_zero_and_rejects_negative() {
+        let m = test_manifest();
+        let mut vals = BTreeMap::new();
+        vals.insert("DOMAIN".into(), "app.mysite.dev".into());
+        tidy_and_fill(&mut vals, &m, false);
+
+        vals.insert("SYNC_MINUTES".into(), "0".into());
+        assert!(validate_env(&vals, &m).is_empty());
+
+        vals.insert("SYNC_MINUTES".into(), "-5".into());
+        let errs = validate_env(&vals, &m);
+        assert!(errs.iter().any(|e| e.key == "SYNC_MINUTES"));
     }
 
     #[test]

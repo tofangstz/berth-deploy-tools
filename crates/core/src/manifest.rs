@@ -690,6 +690,20 @@ impl Manifest {
                         });
                     }
                 }
+                EnvVarKind::Int => {
+                    if let Some(def) = spec.default.as_deref().filter(|d| !d.trim().is_empty()) {
+                        match def.trim().parse::<i64>() {
+                            Ok(n) if n >= 0 => {}
+                            _ => issues.push(ValidationIssue {
+                                path: format!("env.{}.default", key),
+                                message: format!(
+                                    "default '{}' must be a non-negative integer",
+                                    def
+                                ),
+                            }),
+                        }
+                    }
+                }
                 EnvVarKind::Derived => {
                     let Some(tmpl) = &spec.template else {
                         issues.push(ValidationIssue {

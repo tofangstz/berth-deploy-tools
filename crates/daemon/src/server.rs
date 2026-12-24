@@ -40,7 +40,9 @@ use crate::offsite::S3Client;
 use crate::pgweb::PgwebRegistry;
 use crate::scheduler::spawn_background_loops;
 use crate::self_update::perform_self_update;
-use crate::steps::{list_steps_status, read_applied_steps, run_pending_steps};
+use crate::steps::{
+    check_pg_ledger_schema, list_steps_status, read_applied_steps, run_pending_steps,
+};
 use crate::tasks::run_task;
 
 #[derive(Clone)]
@@ -675,16 +677,8 @@ impl DaemonState {
                             sync_project_site(&state.config, &repo_path, &manifest, &env).await?;
                         }
 
-                        // Run pending deploy steps
-                        let ran_steps = run_pending_steps(
-                            &state.db,
-                            &repo_path,
-                            &manifest,
-                            ov.as_deref(),
-                            &log,
-                        )
-                        .await?;
-
+                        // Record the live commit & applied .env as soon as rollout + ingress succeed so
+                        // `status` reflects production accurately even if a post-rollout deploy step fails.
                         let fp = stack_fingerprint(&env, &manifest);
                         state
                             .db
@@ -697,6 +691,27 @@ impl DaemonState {
                             Some(log.job_id),
                             true,
                         )?;
+
+                        // Run pending deploy steps
+                        let ran_steps = match run_pending_steps(
+                            &state.db,
+                            &repo_path,
+                            &manifest,
+                            ov.as_deref(),
+                            &log,
+                        )
+                        .await
+                        {
+                            Ok(n) => n,
+                            Err(err) => {
+                                bail!(
+                                    "rollout succeeded (live at {}), but pending deploy steps failed: {:#} — fix the issue and run `berth-deploy steps {}` to retry without rebuilding",
+                                    short_sha,
+                                    err,
+                                    manifest.project.name
+                                );
+                            }
+                        };
 
                         prune_after_deploy(&log).await;
 
@@ -1452,6 +1467,19 @@ impl DaemonState {
         // Discover pending deploy/steps/*.jsonc at target commit
         let applied = if let Some(cur_m) = &current_manifest {
             let ov = ensure_edge_override(&self.config, cur_m).ok().flatten();
+            if let Some(problem) =
+                check_pg_ledger_schema(&repo_path, &target_manifest, ov.as_deref()).await
+            {
+                let suffix = if migrations_changed {
+                    " (incoming migrations may fix this before steps run)"
+                } else {
+                    " — align the deploy_step table before running deploy steps"
+                };
+                warnings.push(format!(
+                    "Postgres deploy_step ledger: {}{}",
+                    problem, suffix
+                ));
+            }
             read_applied_steps(&self.db, &repo_path, cur_m, ov.as_deref()).await
         } else {
             BTreeMap::new()
