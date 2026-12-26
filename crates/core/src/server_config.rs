@@ -7,9 +7,10 @@ use crate::manifest::{
     BackupScheduleConfig, NotificationConfig, OffsiteConfig, RetentionConfig,
     CURRENT_SCHEMA_VERSION,
 };
+use crate::radar::RadarConfig;
 
 /// Server-wide configuration (`/etc/berth-deploy-tools/server.jsonc`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerConfig {
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
@@ -43,12 +44,18 @@ pub struct ServerConfig {
     /// Loopback port range `[start, end]` used for ephemeral per-project `pgweb` instances.
     #[serde(default = "default_pgweb_port_range")]
     pub pgweb_port_range: (u16, u16),
+    /// Path or binary name for Trivy vulnerability scanner (default `"trivy"`).
+    #[serde(default = "default_trivy_bin")]
+    pub trivy_bin: String,
+    /// Loopback port range `[start, end]` used for the ephemeral cyber-red Radar Web UI.
+    #[serde(default = "default_radar_ui_port_range")]
+    pub radar_ui_port_range: (u16, u16),
     /// Server-wide defaults inherited by projects with `"inherit"`.
     #[serde(default)]
     pub defaults: ServerDefaults,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +66,9 @@ pub struct ServerDefaults {
     pub retention: RetentionConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notifications: Option<NotificationConfig>,
+    /// Server-wide default Radar CVE scanning config inherited by projects with `"radar": "inherit"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar: Option<RadarConfig>,
     /// Alert when root filesystem usage meets or exceeds this percentage.
     #[serde(default = "default_disk_warn_percent")]
     pub disk_warn_percent: u8,
@@ -77,6 +87,7 @@ impl Default for ServerDefaults {
             schedule: BackupScheduleConfig::default(),
             retention: RetentionConfig::default(),
             notifications: None,
+            radar: None,
             disk_warn_percent: default_disk_warn_percent(),
             cert_warn_days: default_cert_warn_days(),
             backup_max_age_hours: default_backup_max_age_hours(),
@@ -98,6 +109,8 @@ impl Default for ServerConfig {
             caddy_http_port: default_caddy_http_port(),
             caddy_https_port: default_caddy_https_port(),
             pgweb_port_range: default_pgweb_port_range(),
+            trivy_bin: default_trivy_bin(),
+            radar_ui_port_range: default_radar_ui_port_range(),
             defaults: ServerDefaults::default(),
         }
     }
@@ -126,6 +139,10 @@ impl ServerConfig {
 
     pub fn ssh_dir(&self) -> PathBuf {
         self.data_dir.join("ssh")
+    }
+
+    pub fn radar_dir(&self) -> PathBuf {
+        self.data_dir.join("radar")
     }
 
     pub fn project_dir(&self, name: &str) -> PathBuf {
@@ -162,6 +179,12 @@ fn default_caddy_https_port() -> u16 {
 }
 fn default_pgweb_port_range() -> (u16, u16) {
     (18081, 18180)
+}
+fn default_trivy_bin() -> String {
+    "trivy".into()
+}
+fn default_radar_ui_port_range() -> (u16, u16) {
+    (18181, 18190)
 }
 fn default_disk_warn_percent() -> u8 {
     85

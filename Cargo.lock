@@ -247,6 +247,7 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "croner",
  "hex",
  "json_comments",
  "rand 0.8.8",

@@ -1,4 +1,3 @@
-use std::str::FromStr;
 use std::time::Duration;
 
 use berth_core::manifest::{BackupScheduleConfig, InheritOrOff, InheritOrOffKeyword, Manifest};
@@ -12,6 +11,7 @@ use crate::compose::load_project_env;
 use crate::monitor::{
     disk_used_percent, emit_stateful_alert, resolve_notifications, run_health_checks,
 };
+use crate::radar::resolve_radar_config;
 use crate::server::DaemonState;
 
 pub fn resolve_schedule<'a>(
@@ -26,7 +26,7 @@ pub fn resolve_schedule<'a>(
 }
 
 fn cron_due(expr: &str, last_run: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    let Ok(cron) = Cron::from_str(expr) else {
+    let Ok(cron) = Cron::new(expr).parse() else {
         return false;
     };
     let anchor = last_run.unwrap_or_else(|| now - chrono::Duration::minutes(2));
@@ -73,6 +73,26 @@ async fn run_schedule_tick(state: &DaemonState) {
         let Ok((manifest, _)) = berth_core::validate_repository(&repo_path) else {
             continue;
         };
+
+        // Periodic Radar CVE scan
+        if let Some(radar_cfg) = resolve_radar_config(&manifest, &state.config) {
+            let last = state
+                .db
+                .get_last_schedule_run(&proj.name, "radar")
+                .ok()
+                .flatten();
+            if cron_due(&radar_cfg.schedule, last, now) {
+                let _ = state.db.set_last_schedule_run(&proj.name, "radar", now);
+                info!("Scheduled Radar CVE scan for '{}'", proj.name);
+                if let Err(e) = state.start_radar_scan_job(proj.name.clone(), true).await {
+                    warn!(
+                        "Scheduled Radar scan failed to start for '{}': {}",
+                        proj.name, e
+                    );
+                }
+            }
+        }
+
         let Some(sched) = resolve_schedule(&manifest, &state.config) else {
             continue;
         };

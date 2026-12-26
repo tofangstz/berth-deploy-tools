@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use berth_core::radar::RadarReport;
 use berth_core::rpc::{DeploymentRecord, JobRecord, JobStatus};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -20,6 +21,18 @@ pub struct ProjectRow {
     pub last_verify_ok: Option<bool>,
     pub deployed_sha: Option<String>,
     pub last_deployed_at: Option<DateTime<Utc>>,
+    pub maintenance_active: bool,
+    pub maintenance_reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RadarSeenRow {
+    pub project: String,
+    pub cve_id: String,
+    pub package: String,
+    pub max_score: f32,
+    pub kev: bool,
+    pub last_notified_at: DateTime<Utc>,
 }
 
 #[derive(Clone)]
@@ -69,7 +82,9 @@ impl StateDb {
                 last_verify_at TEXT,
                 last_verify_ok INTEGER,
                 deployed_sha TEXT,
-                last_deployed_at TEXT
+                last_deployed_at TEXT,
+                maintenance_active INTEGER NOT NULL DEFAULT 0,
+                maintenance_reason TEXT
             );
 
             CREATE TABLE IF NOT EXISTS deployments (
@@ -114,11 +129,37 @@ impl StateDb {
                 last_run_at TEXT NOT NULL,
                 PRIMARY KEY (project, kind)
             );
+
+            CREATE TABLE IF NOT EXISTS radar_reports (
+                project TEXT PRIMARY KEY,
+                checked_at TEXT NOT NULL,
+                max_score REAL NOT NULL,
+                has_kev INTEGER NOT NULL,
+                report_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS radar_seen (
+                project TEXT NOT NULL,
+                cve_id TEXT NOT NULL,
+                package TEXT NOT NULL,
+                max_score REAL NOT NULL,
+                kev INTEGER NOT NULL,
+                last_notified_at TEXT NOT NULL,
+                PRIMARY KEY (project, cve_id, package)
+            );
             "#,
         )?;
         // Forward-compatible column additions for existing databases.
         let _ = conn.execute("ALTER TABLE projects ADD COLUMN deployed_sha TEXT", []);
         let _ = conn.execute("ALTER TABLE projects ADD COLUMN last_deployed_at TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE projects ADD COLUMN maintenance_active INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE projects ADD COLUMN maintenance_reason TEXT",
+            [],
+        );
 
         // Mark any jobs left in "running" state from a previous daemon crash as failed.
         conn.execute(
@@ -135,8 +176,8 @@ impl StateDb {
             INSERT INTO projects (
                 name, git_url, branch, repo_path, deploy_key_path,
                 applied_env_fingerprint, created_at, last_backup_at, last_verify_at, last_verify_ok,
-                deployed_sha, last_deployed_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                deployed_sha, last_deployed_at, maintenance_active, maintenance_reason
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             ON CONFLICT(name) DO UPDATE SET
                 git_url = excluded.git_url,
                 branch = excluded.branch,
@@ -156,6 +197,8 @@ impl StateDb {
                 row.last_verify_ok.map(|b| if b { 1i64 } else { 0i64 }),
                 row.deployed_sha,
                 row.last_deployed_at.map(|d| d.to_rfc3339()),
+                if row.maintenance_active { 1i64 } else { 0i64 },
+                row.maintenance_reason,
             ],
         )?;
         Ok(())
@@ -164,7 +207,7 @@ impl StateDb {
     pub fn list_projects(&self) -> Result<Vec<ProjectRow>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT name, git_url, branch, repo_path, deploy_key_path, applied_env_fingerprint, created_at, last_backup_at, last_verify_at, last_verify_ok, deployed_sha, last_deployed_at FROM projects ORDER BY name ASC",
+            "SELECT name, git_url, branch, repo_path, deploy_key_path, applied_env_fingerprint, created_at, last_backup_at, last_verify_at, last_verify_ok, deployed_sha, last_deployed_at, maintenance_active, maintenance_reason FROM projects ORDER BY name ASC",
         )?;
         let rows = stmt
             .query_map([], map_project_row)?
@@ -175,15 +218,141 @@ impl StateDb {
     pub fn get_project(&self, name: &str) -> Result<Option<ProjectRow>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT name, git_url, branch, repo_path, deploy_key_path, applied_env_fingerprint, created_at, last_backup_at, last_verify_at, last_verify_ok, deployed_sha, last_deployed_at FROM projects WHERE name = ?1",
+            "SELECT name, git_url, branch, repo_path, deploy_key_path, applied_env_fingerprint, created_at, last_backup_at, last_verify_at, last_verify_ok, deployed_sha, last_deployed_at, maintenance_active, maintenance_reason FROM projects WHERE name = ?1",
         )?;
         Ok(stmt.query_row(params![name], map_project_row).optional()?)
     }
 
     pub fn delete_project(&self, name: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "DELETE FROM radar_reports WHERE project = ?1",
+            params![name],
+        );
+        let _ = conn.execute("DELETE FROM radar_seen WHERE project = ?1", params![name]);
         let affected = conn.execute("DELETE FROM projects WHERE name = ?1", params![name])?;
         Ok(affected > 0)
+    }
+
+    pub fn set_maintenance(&self, project: &str, active: bool, reason: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE projects SET maintenance_active = ?1, maintenance_reason = ?2 WHERE name = ?3",
+            params![if active { 1i64 } else { 0i64 }, reason, project],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_radar_report(&self, report: &RadarReport) -> Result<()> {
+        let json = serde_json::to_string(report)?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            r#"
+            INSERT INTO radar_reports (project, checked_at, max_score, has_kev, report_json)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(project) DO UPDATE SET
+                checked_at = excluded.checked_at,
+                max_score = excluded.max_score,
+                has_kev = excluded.has_kev,
+                report_json = excluded.report_json
+            "#,
+            params![
+                report.project,
+                report.checked_at.to_rfc3339(),
+                report.max_score as f64,
+                if report.has_kev { 1i64 } else { 0i64 },
+                json,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_radar_report(&self, project: &str) -> Result<Option<RadarReport>> {
+        let conn = self.conn.lock().unwrap();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT report_json FROM radar_reports WHERE project = ?1",
+                params![project],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(s) => Ok(Some(serde_json::from_str(&s)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_radar_reports(&self) -> Result<Vec<RadarReport>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT report_json FROM radar_reports ORDER BY project ASC")?;
+        let raws = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::with_capacity(raws.len());
+        for s in raws {
+            if let Ok(r) = serde_json::from_str::<RadarReport>(&s) {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_radar_seen(&self, project: &str) -> Result<Vec<RadarSeenRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT project, cve_id, package, max_score, kev, last_notified_at FROM radar_seen WHERE project = ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![project], |r| {
+                let score: f64 = r.get(3)?;
+                let kev: i64 = r.get(4)?;
+                let ts: String = r.get(5)?;
+                Ok(RadarSeenRow {
+                    project: r.get(0)?,
+                    cve_id: r.get(1)?,
+                    package: r.get(2)?,
+                    max_score: score as f32,
+                    kev: kev != 0,
+                    last_notified_at: parse_dt(&ts),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn replace_radar_seen(
+        &self,
+        project: &str,
+        entries: &[(String, String, f32, bool)],
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "DELETE FROM radar_seen WHERE project = ?1",
+            params![project],
+        )?;
+        for (cve_id, package, max_score, kev) in entries {
+            conn.execute(
+                r#"
+                INSERT INTO radar_seen (project, cve_id, package, max_score, kev, last_notified_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ON CONFLICT(project, cve_id, package) DO UPDATE SET
+                    max_score = excluded.max_score,
+                    kev = excluded.kev,
+                    last_notified_at = excluded.last_notified_at
+                "#,
+                params![
+                    project,
+                    cve_id,
+                    package,
+                    *max_score as f64,
+                    if *kev { 1i64 } else { 0i64 },
+                    now,
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn set_applied_env_fingerprint(&self, name: &str, fp: &str) -> Result<()> {
@@ -424,6 +593,8 @@ fn map_project_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRow> {
     let last_verify_ok: Option<i64> = r.get(9)?;
     let deployed_sha: Option<String> = r.get(10)?;
     let last_deployed_at: Option<String> = r.get(11)?;
+    let maintenance_active: i64 = r.get(12)?;
+    let maintenance_reason: Option<String> = r.get(13)?;
     Ok(ProjectRow {
         name: r.get(0)?,
         git_url: r.get(1)?,
@@ -437,6 +608,8 @@ fn map_project_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRow> {
         last_verify_ok: last_verify_ok.map(|v| v != 0),
         deployed_sha,
         last_deployed_at: last_deployed_at.as_deref().map(parse_dt),
+        maintenance_active: maintenance_active != 0,
+        maintenance_reason,
     })
 }
 
@@ -494,6 +667,8 @@ mod tests {
             last_verify_ok: None,
             deployed_sha: None,
             last_deployed_at: None,
+            maintenance_active: false,
+            maintenance_reason: None,
         };
         db.upsert_project(&row).unwrap();
         assert_eq!(db.list_projects().unwrap().len(), 1);

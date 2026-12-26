@@ -9,6 +9,8 @@ pub mod logs;
 pub mod monitor;
 pub mod offsite;
 pub mod pgweb;
+pub mod radar;
+pub mod radar_ui;
 pub mod scheduler;
 pub mod self_update;
 pub mod server;

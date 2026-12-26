@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::envfile::{EnvDiffEntry, EnvValidationError};
 use crate::manifest::{EnvScope, EnvVarKind};
+use crate::radar::{RadarReport, RadarUiSessionInfo};
 
 /// Wire message from client (CLI or TUI) to daemon over Unix socket (NDJSON).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +65,8 @@ pub enum RpcRequest {
         force_rebuild: bool,
         #[serde(default)]
         target_ref: Option<String>,
+        #[serde(default)]
+        skip_radar: bool,
     },
     StartApply {
         project: String,
@@ -114,6 +117,27 @@ pub enum RpcRequest {
     StopPgweb {
         project: String,
     },
+    StartRadarScan {
+        project: String,
+        #[serde(default = "default_true")]
+        push_webhook: bool,
+    },
+    GetRadarStatus {
+        project: Option<String>,
+    },
+    SetMaintenance {
+        project: String,
+        enabled: bool,
+        reason: Option<String>,
+    },
+    CancelMaintenanceGrace {
+        project: String,
+    },
+    StartRadarUi {
+        ttl_minutes: Option<u64>,
+    },
+    StopRadarUi,
+    GetRadarUiStatus,
     StartSelfUpdate,
     ReloadEdgeCaddy,
     /// .env schema-aware inspection & atomic save
@@ -192,9 +216,15 @@ pub enum RpcResponse {
     Steps(Vec<StepStatusEntry>),
     UpdatePlan(Box<UpdatePlan>),
     Deployments(Vec<DeploymentRecord>),
+    RadarStatus(Vec<RadarReport>),
+    RadarUiStatus(Option<RadarUiSessionInfo>),
     Ok {
         message: String,
     },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +293,12 @@ pub struct ProjectSummary {
     pub last_verify_ok: Option<bool>,
     pub cert_days_remaining: Option<i64>,
     pub pgweb_url: Option<String>,
+    #[serde(default)]
+    pub radar_max_score: Option<f32>,
+    #[serde(default)]
+    pub radar_has_kev: bool,
+    #[serde(default)]
+    pub maintenance_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

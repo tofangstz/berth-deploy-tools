@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use berth_core::jsonc::parse_jsonc;
 use berth_core::manifest::Manifest;
+use berth_core::radar::RadarIgnoreFile;
 use berth_core::rpc::{JobStatus, RpcEvent, RpcRequest, RpcResponse};
 use berth_core::server_config::ServerConfig;
 use berth_core::step::StepFile;
@@ -97,6 +98,9 @@ enum Commands {
         /// Optional target commit SHA or ref to deploy instead of origin/<branch>.
         #[arg(long)]
         to: Option<String>,
+        /// Skip pre-rollout Radar CVE scan & deploy gate.
+        #[arg(long)]
+        skip_radar: bool,
     },
     /// Apply .env changes and re-sync shared edge Caddy without rebuilding.
     Apply { project: String },
@@ -179,10 +183,59 @@ enum Commands {
         #[arg(required = true)]
         pairs: Vec<String>,
     },
+    /// Continuous CVE monitoring, Caddy 503 maintenance mode, and ephemeral cyber-red Web HUD.
+    Radar {
+        #[command(subcommand)]
+        action: RadarCommand,
+    },
     /// Reload the shared edge Caddy container.
     ReloadCaddy,
     /// Check GitHub Releases and self-update the `berth-deploy` binary.
     SelfUpdate,
+}
+
+#[derive(Subcommand, Debug)]
+enum RadarCommand {
+    /// Run a production-only Trivy + CISA KEV + EPSS scan now for a project.
+    Check {
+        project: String,
+        /// Skip pushing banner webhook to the target webapp.
+        #[arg(long)]
+        no_push: bool,
+    },
+    /// Show the latest Radar CVE status for one or all managed projects.
+    Status {
+        project: Option<String>,
+        /// Output raw JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Toggle Caddy 503 maintenance mode for a project (keeps containers running).
+    Maintenance {
+        project: String,
+        #[arg(value_enum)]
+        mode: MaintenanceToggle,
+        /// Internal reason recorded in state DB & Caddyfile comment (never shown publicly).
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Cancel a pending opt-in KEV auto-maintenance grace countdown.
+    CancelMaintenance { project: String },
+    /// Open or stop the ephemeral loopback cyber-red Radar Web Dashboard (disabled by default).
+    Ui {
+        /// Auto-close TTL in minutes (5..=240, default 60).
+        #[arg(long)]
+        ttl_minutes: Option<u64>,
+        /// Stop the currently running ephemeral Radar Web Dashboard.
+        #[arg(long)]
+        stop: bool,
+    },
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+enum MaintenanceToggle {
+    On,
+    Off,
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
@@ -190,6 +243,7 @@ enum SchemaTarget {
     Deploy,
     Step,
     Server,
+    RadarIgnore,
     All,
 }
 
@@ -274,10 +328,20 @@ async fn main() -> Result<()> {
                 SchemaTarget::Server => {
                     emit("server", serde_json::to_value(ServerConfig::json_schema())?)?;
                 }
+                SchemaTarget::RadarIgnore => {
+                    emit(
+                        "radar-ignore",
+                        serde_json::to_value(RadarIgnoreFile::json_schema())?,
+                    )?;
+                }
                 SchemaTarget::All => {
                     emit("deploy", serde_json::to_value(Manifest::json_schema())?)?;
                     emit("step", serde_json::to_value(StepFile::json_schema())?)?;
                     emit("server", serde_json::to_value(ServerConfig::json_schema())?)?;
+                    emit(
+                        "radar-ignore",
+                        serde_json::to_value(RadarIgnoreFile::json_schema())?,
+                    )?;
                 }
             }
             return Ok(());
@@ -531,6 +595,7 @@ async fn main() -> Result<()> {
             project,
             force_rebuild,
             to,
+            skip_radar,
         } => {
             run_and_stream_job(
                 &mut client,
@@ -538,6 +603,7 @@ async fn main() -> Result<()> {
                     project,
                     force_rebuild,
                     target_ref: to,
+                    skip_radar,
                 },
             )
             .await?;
@@ -782,6 +848,120 @@ async fn main() -> Result<()> {
                 apply_needed
             );
         }
+        Commands::Radar { action } => match action {
+            RadarCommand::Check { project, no_push } => {
+                run_and_stream_job(
+                    &mut client,
+                    RpcRequest::StartRadarScan {
+                        project,
+                        push_webhook: !no_push,
+                    },
+                )
+                .await?;
+            }
+            RadarCommand::Status { project, json } => {
+                let RpcResponse::RadarStatus(reports) =
+                    client.call(RpcRequest::GetRadarStatus { project }).await?
+                else {
+                    bail!("unexpected daemon response");
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&reports)?);
+                    return Ok(());
+                }
+                if reports.is_empty() {
+                    println!("No projects registered.");
+                } else {
+                    for r in reports {
+                        println!(
+                            "Project: {}  max_cvss={:.1}  kev={}  advisories={}  ignored={}  maint_503={}  checked={}",
+                            r.project,
+                            r.max_score,
+                            if r.has_kev { "YES" } else { "no" },
+                            r.advisories.len(),
+                            r.ignored_count,
+                            if r.maintenance_active { "ON" } else { "off" },
+                            r.checked_at.format("%Y-%m-%d %H:%M UTC")
+                        );
+                        if let Some(until) = r.maintenance_grace_until {
+                            println!(
+                                "  ! KEV auto-maintenance countdown active until {} (cancel: berth-deploy radar cancel-maintenance {})",
+                                until.format("%Y-%m-%d %H:%M UTC"),
+                                r.project
+                            );
+                        }
+                        for a in &r.advisories {
+                            let kev = if a.kev { " [KEV]" } else { "" };
+                            let fix = a
+                                .fixed_in
+                                .as_deref()
+                                .map(|f| format!(" -> {}", f))
+                                .unwrap_or_default();
+                            println!(
+                                "  {:<19} {:>4.1}{}  {}@{}{}  ({})",
+                                a.id, a.score, kev, a.package, a.version, fix, a.source
+                            );
+                        }
+                        for w in &r.scanner_warnings {
+                            println!("  WARN: {}", w);
+                        }
+                    }
+                }
+            }
+            RadarCommand::Maintenance {
+                project,
+                mode,
+                reason,
+            } => {
+                let enabled = matches!(mode, MaintenanceToggle::On);
+                let RpcResponse::Ok { message } = client
+                    .call(RpcRequest::SetMaintenance {
+                        project,
+                        enabled,
+                        reason,
+                    })
+                    .await?
+                else {
+                    bail!("unexpected response");
+                };
+                println!("{}", message);
+            }
+            RadarCommand::CancelMaintenance { project } => {
+                let RpcResponse::Ok { message } = client
+                    .call(RpcRequest::CancelMaintenanceGrace { project })
+                    .await?
+                else {
+                    bail!("unexpected response");
+                };
+                println!("{}", message);
+            }
+            RadarCommand::Ui { ttl_minutes, stop } => {
+                if stop {
+                    let RpcResponse::Ok { message } = client.call(RpcRequest::StopRadarUi).await?
+                    else {
+                        bail!("unexpected response");
+                    };
+                    println!("{}", message);
+                } else {
+                    let RpcResponse::RadarUiStatus(Some(info)) = client
+                        .call(RpcRequest::StartRadarUi { ttl_minutes })
+                        .await?
+                    else {
+                        bail!("unexpected response");
+                    };
+                    println!("Radar cyber-red Web HUD listening on {}", info.url);
+                    if let Some(launch) = &info.launch_url {
+                        println!("  Launch URL (one-time token): {}", launch);
+                    }
+                    println!("  SSH tunnel:                  {}", info.ssh_tunnel_hint);
+                    println!(
+                        "  Auto-closes at:              {}",
+                        info.expires_at.format("%Y-%m-%d %H:%M UTC")
+                    );
+                    println!("  Stop early:                  berth-deploy radar ui --stop");
+                }
+            }
+        },
         Commands::ReloadCaddy => {
             let RpcResponse::Ok { message } = client.call(RpcRequest::ReloadEdgeCaddy).await?
             else {

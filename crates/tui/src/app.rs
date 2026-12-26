@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
+use berth_core::radar::{RadarReport, RadarUiSessionInfo};
 use berth_core::rpc::*;
 use berth_daemon::client::DaemonClient;
 use crossterm::event::{
@@ -26,6 +27,7 @@ use ratatui::{Frame, Terminal};
 use crate::env_editor::{centered_rect, EnvEditorState, EnvModal};
 use crate::log_view::LogViewerState;
 use crate::onboard::OnboardWizardState;
+use crate::radar_view::{render_radar_tab, CYBER_AMBER, CYBER_KEV, CYBER_RED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainTab {
@@ -34,6 +36,7 @@ pub enum MainTab {
     Env,
     Jobs,
     Ops,
+    Radar,
 }
 
 impl MainTab {
@@ -44,6 +47,7 @@ impl MainTab {
             Self::Env => 2,
             Self::Jobs => 3,
             Self::Ops => 4,
+            Self::Radar => 5,
         }
     }
 }
@@ -73,6 +77,10 @@ pub enum ConfirmAction {
     },
     RemoveProject {
         project: String,
+    },
+    SetMaintenance {
+        project: String,
+        enabled: bool,
     },
 }
 
@@ -105,6 +113,9 @@ pub struct AppState {
     pub rollback_tags: Vec<RollbackTagInfo>,
     pub tasks: Vec<TaskSummary>,
     pub steps: Vec<StepStatusEntry>,
+    pub radar_reports: Vec<RadarReport>,
+    pub radar_ui: Option<RadarUiSessionInfo>,
+    pub selected_advisory: usize,
     pub confirm: Option<ConfirmAction>,
     pub prompt: Option<InputPrompt>,
     pub toast: String,
@@ -130,6 +141,9 @@ impl Default for AppState {
             rollback_tags: Vec::new(),
             tasks: Vec::new(),
             steps: Vec::new(),
+            radar_reports: Vec::new(),
+            radar_ui: None,
+            selected_advisory: 0,
             confirm: None,
             prompt: None,
             toast: "Connected to berth-deploy daemon. Press [a] to add a project or [?] for keys."
@@ -179,13 +193,18 @@ impl AppState {
             Line::from(" 3:.env "),
             Line::from(" 4:Jobs "),
             Line::from(" 5:Backups & Ops "),
+            Line::from(Span::styled(" 6:Radar ", Style::default().fg(CYBER_RED))),
         ];
         let tabs = Tabs::new(tab_titles)
             .block(Block::default().borders(Borders::ALL).title(" View "))
             .select(self.tab.index())
             .highlight_style(
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(if self.tab == MainTab::Radar {
+                        CYBER_RED
+                    } else {
+                        Color::Cyan
+                    })
                     .add_modifier(Modifier::BOLD),
             );
         frame.render_widget(tabs, right[0]);
@@ -196,6 +215,20 @@ impl AppState {
             MainTab::Env => self.env_editor.render(frame, right[1]),
             MainTab::Jobs => self.render_jobs(frame, right[1]),
             MainTab::Ops => self.render_ops(frame, right[1]),
+            MainTab::Radar => {
+                let proj = self.current_project_name();
+                let report = proj
+                    .as_deref()
+                    .and_then(|name| self.radar_reports.iter().find(|r| r.project == name));
+                render_radar_tab(
+                    frame,
+                    right[1],
+                    proj.as_deref(),
+                    report,
+                    self.radar_ui.as_ref(),
+                    self.selected_advisory,
+                );
+            }
         }
 
         self.render_footer(frame, root[2]);
@@ -276,10 +309,37 @@ impl AppState {
                 if p.pending_steps > 0 {
                     suffix.push_str(&format!(" +{}s", p.pending_steps));
                 }
-                ListItem::new(Line::from(vec![
+                let mut spans = vec![
                     Span::styled(format!("{} ", dot), Style::default().fg(color)),
                     Span::raw(format!("{}{}", p.name, suffix)),
-                ]))
+                ];
+                if p.maintenance_active {
+                    spans.push(Span::styled(
+                        " [503]",
+                        Style::default()
+                            .fg(CYBER_AMBER)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                }
+                if p.radar_has_kev {
+                    spans.push(Span::styled(
+                        " [KEV]",
+                        Style::default().fg(CYBER_KEV).add_modifier(Modifier::BOLD),
+                    ));
+                } else if let Some(score) = p.radar_max_score {
+                    if score >= 9.0 {
+                        spans.push(Span::styled(
+                            format!(" [!{:.1}]", score),
+                            Style::default().fg(CYBER_RED).add_modifier(Modifier::BOLD),
+                        ));
+                    } else if score >= 7.0 {
+                        spans.push(Span::styled(
+                            format!(" [!{:.1}]", score),
+                            Style::default().fg(CYBER_AMBER),
+                        ));
+                    }
+                }
+                ListItem::new(Line::from(spans))
             })
             .collect();
 
@@ -716,7 +776,10 @@ impl AppState {
             MainTab::Env => {
                 "j/k:Move  Enter:Edit/Cycle  g:GenSecret  v:Reveal  p:BulkPaste  s:Save&Diff  q:Quit"
             }
-            _ => "1-5:Tabs  [/]:SwitchProject  a:AddProject  u:Update  A:Apply  b:Backup  r:Refresh  q:Quit",
+            MainTab::Radar => {
+                "j/k:SelectCVE  r:ScanNow  m:Toggle503Maint  x:CancelKEVTimer  w:ToggleWebHUD  1-6:Tabs  q:Quit"
+            }
+            _ => "1-6:Tabs  [/]:SwitchProject  a:AddProject  u:Update  A:Apply  b:Backup  r:Refresh  q:Quit",
         };
         let p = Paragraph::new(vec![
             Line::from(Span::styled(
@@ -921,6 +984,19 @@ impl AppState {
                 "Remove '{}' from berth-deploy (stops Compose stack and removes Caddy route)?",
                 project
             ),
+            ConfirmAction::SetMaintenance { project, enabled } => {
+                if *enabled {
+                    format!(
+                        "Enable Caddy 503 maintenance mode for '{}'? Public visitors will receive HTTP 503 while containers stay running.",
+                        project
+                    )
+                } else {
+                    format!(
+                        "Disable Caddy 503 maintenance mode for '{}' and restore live traffic?",
+                        project
+                    )
+                }
+            }
         };
         let popup = centered_rect(65, 28, area);
         frame.render_widget(Clear, popup);
@@ -1175,6 +1251,14 @@ async fn refresh_selected_project(rpc: &mut DaemonClient, app: &mut AppState) {
     {
         app.steps = steps;
     }
+    if let Ok(RpcResponse::RadarStatus(reports)) =
+        rpc.call(RpcRequest::GetRadarStatus { project: None }).await
+    {
+        app.radar_reports = reports;
+    }
+    if let Ok(RpcResponse::RadarUiStatus(ui)) = rpc.call(RpcRequest::GetRadarUiStatus).await {
+        app.radar_ui = ui;
+    }
 }
 
 async fn attach_job_log(rpc: &mut DaemonClient, app: &mut AppState, job_id: i64) {
@@ -1200,6 +1284,9 @@ async fn handle_mouse(rpc: &mut DaemonClient, app: &mut AppState, mouse: MouseEv
             MainTab::Ops => {
                 app.selected_backup = app.selected_backup.saturating_sub(1);
             }
+            MainTab::Radar => {
+                app.selected_advisory = app.selected_advisory.saturating_sub(1);
+            }
             _ => {}
         },
         MouseEventKind::ScrollDown => match app.tab {
@@ -1210,6 +1297,9 @@ async fn handle_mouse(rpc: &mut DaemonClient, app: &mut AppState, mouse: MouseEv
             }
             MainTab::Ops if !app.backups.is_empty() => {
                 app.selected_backup = (app.selected_backup + 1).min(app.backups.len() - 1);
+            }
+            MainTab::Radar => {
+                app.selected_advisory = app.selected_advisory.saturating_add(1);
             }
             _ => {}
         },
@@ -1382,6 +1472,10 @@ async fn handle_key(
             app.tab = MainTab::Ops;
             return;
         }
+        KeyCode::Char('6') => {
+            app.tab = MainTab::Radar;
+            return;
+        }
         KeyCode::Char('[') => {
             if !app.projects.is_empty() {
                 app.selected_project = if app.selected_project == 0 {
@@ -1406,7 +1500,7 @@ async fn handle_key(
             app.onboard.open();
             return;
         }
-        KeyCode::Char('r') if app.tab != MainTab::Env => {
+        KeyCode::Char('r') if app.tab != MainTab::Env && app.tab != MainTab::Radar => {
             refresh_all(rpc, app).await;
             app.toast = "Refreshed status.".into();
             return;
@@ -1644,6 +1738,90 @@ async fn handle_key(
                 _ => {}
             }
         }
+        MainTab::Radar => {
+            let Some(proj) = app.current_project_name() else {
+                return;
+            };
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    app.selected_advisory = app.selected_advisory.saturating_sub(1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let count = app
+                        .radar_reports
+                        .iter()
+                        .find(|r| r.project == proj)
+                        .map(|r| r.advisories.len())
+                        .unwrap_or(0);
+                    if count > 0 {
+                        app.selected_advisory = (app.selected_advisory + 1).min(count - 1);
+                    }
+                }
+                KeyCode::Char('r') => {
+                    start_job_and_watch(
+                        rpc,
+                        app,
+                        RpcRequest::StartRadarScan {
+                            project: proj,
+                            push_webhook: true,
+                        },
+                    )
+                    .await;
+                }
+                KeyCode::Char('m') => {
+                    let currently_maint = app
+                        .projects
+                        .get(app.selected_project)
+                        .is_some_and(|p| p.maintenance_active);
+                    app.confirm = Some(ConfirmAction::SetMaintenance {
+                        project: proj,
+                        enabled: !currently_maint,
+                    });
+                }
+                KeyCode::Char('x') => {
+                    match rpc
+                        .call(RpcRequest::CancelMaintenanceGrace { project: proj })
+                        .await
+                    {
+                        Ok(RpcResponse::Ok { message }) => {
+                            app.toast = message;
+                            refresh_all(rpc, app).await;
+                        }
+                        Err(e) => app.toast = format!("Cancel failed: {}", e),
+                        _ => {}
+                    }
+                }
+                KeyCode::Char('w') => {
+                    if app.radar_ui.is_some() {
+                        match rpc.call(RpcRequest::StopRadarUi).await {
+                            Ok(RpcResponse::Ok { message }) => {
+                                app.radar_ui = None;
+                                app.toast = message;
+                            }
+                            Err(e) => app.toast = format!("Radar UI stop failed: {}", e),
+                            _ => {}
+                        }
+                    } else {
+                        match rpc
+                            .call(RpcRequest::StartRadarUi {
+                                ttl_minutes: Some(60),
+                            })
+                            .await
+                        {
+                            Ok(RpcResponse::RadarUiStatus(Some(info))) => {
+                                let open = info.launch_url.as_deref().unwrap_or(&info.url);
+                                app.toast =
+                                    format!("Radar Web HUD: {}  |  {}", open, info.ssh_tunnel_hint);
+                                app.radar_ui = Some(info);
+                            }
+                            Err(e) => app.toast = format!("Radar UI start failed: {}", e),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1867,6 +2045,7 @@ async fn execute_confirmed_action(
                     project,
                     force_rebuild: force,
                     target_ref: None,
+                    skip_radar: false,
                 },
             )
             .await;
@@ -1926,6 +2105,23 @@ async fn execute_confirmed_action(
                     refresh_all(rpc, app).await;
                 }
                 Err(e) => app.toast = format!("Remove failed: {}", e),
+                _ => {}
+            }
+        }
+        ConfirmAction::SetMaintenance { project, enabled } => {
+            match rpc
+                .call(RpcRequest::SetMaintenance {
+                    project,
+                    enabled,
+                    reason: enabled.then(|| "TUI operator maintenance".into()),
+                })
+                .await
+            {
+                Ok(RpcResponse::Ok { message }) => {
+                    app.toast = message;
+                    refresh_all(rpc, app).await;
+                }
+                Err(e) => app.toast = format!("Maintenance toggle failed: {}", e),
                 _ => {}
             }
         }
@@ -1996,6 +2192,33 @@ mod tests {
             last_verify_ok: Some(true),
             cert_days_remaining: Some(75),
             pgweb_url: None,
+            radar_max_score: Some(9.4),
+            radar_has_kev: true,
+            maintenance_active: false,
+        });
+        app.radar_reports.push(RadarReport {
+            project: "template-start-v2".into(),
+            checked_at: chrono::Utc::now(),
+            max_score: 9.4,
+            has_kev: true,
+            maintenance_active: false,
+            maintenance_reason: None,
+            maintenance_grace_until: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+            scanner_warnings: vec![],
+            advisories: vec![berth_core::radar::RadarAdvisory {
+                id: "CVE-2026-9999".into(),
+                package: "openssl".into(),
+                version: "3.1.0".into(),
+                fixed_in: Some("3.1.4".into()),
+                score: 9.4,
+                severity: "CRITICAL".into(),
+                kev: true,
+                epss: Some(0.92),
+                source: "image:app".into(),
+                title: Some("Remote code execution".into()),
+            }],
+            ignored_count: 1,
+            expired_ignores: vec![],
         });
 
         let backend = TestBackend::new(120, 32);
@@ -2006,6 +2229,7 @@ mod tests {
             MainTab::Env,
             MainTab::Jobs,
             MainTab::Ops,
+            MainTab::Radar,
         ] {
             app.tab = tab;
             term.draw(|f| app.render(f)).unwrap();
@@ -2014,6 +2238,8 @@ mod tests {
         let text: String = buf.content.iter().map(|c| c.symbol()).collect();
         assert!(text.contains("template-start-v2"));
         assert!(text.contains("Edge Caddy: UP"));
+        assert!(text.contains("CVE-2026-9999"));
+        assert!(text.contains("KEV AUTO-MAINTENANCE COUNTDOWN"));
 
         // Also render the Update Plan confirm modal
         app.tab = MainTab::Dashboard;

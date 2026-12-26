@@ -1,0 +1,1026 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BERTH // RADAR — Threat Telemetry</title>
+  <style>
+    :root {
+      --bg: #080305;
+      --bg-panel: #12060a;
+      --bg-panel-2: #19080e;
+      --border: #3a121d;
+      --border-hi: #6e1c31;
+      --crimson: #ff2a55;
+      --crimson-dim: rgba(255, 42, 85, 0.16);
+      --kev: #ff5e3a;
+      --kev-dim: rgba(255, 94, 58, 0.18);
+      --amber: #f5a623;
+      --amber-dim: rgba(245, 166, 35, 0.15);
+      --clear: #2dd4a0;
+      --clear-dim: rgba(45, 212, 160, 0.14);
+      --text: #f8edf0;
+      --muted: #a68991;
+      --mono: ui-monospace, 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      background-image:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255, 42, 85, 0.18), transparent 70%),
+        linear-gradient(rgba(255, 42, 85, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 42, 85, 0.045) 1px, transparent 1px);
+      background-size: 100% 100%, 36px 36px, 36px 36px;
+      background-attachment: fixed;
+    }
+
+    .shell {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px 20px 56px;
+    }
+
+    /* Header HUD */
+    .hud-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 20px;
+      background: linear-gradient(135deg, rgba(25, 8, 14, 0.96), rgba(14, 5, 8, 0.94));
+      border: 1px solid var(--border-hi);
+      border-radius: 10px;
+      position: relative;
+      box-shadow: 0 0 32px rgba(255, 42, 85, 0.12), inset 0 1px 0 rgba(255, 42, 85, 0.22);
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .reticle {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 40px;
+      position: relative;
+    }
+
+    .reticle svg {
+      width: 40px;
+      height: 40px;
+      filter: drop-shadow(0 0 8px rgba(255, 42, 85, 0.65));
+    }
+
+    .sweep {
+      transform-origin: 20px 20px;
+      animation: spin 4.5s linear infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .brand-title {
+      font-family: var(--mono);
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.14em;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-title span {
+      color: var(--crimson);
+    }
+
+    .brand-sub {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .hud-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hi);
+      background: rgba(18, 6, 10, 0.9);
+      font-variant-numeric: tabular-nums;
+      text-transform: uppercase;
+    }
+
+    .pill-clear { color: var(--clear); border-color: rgba(45, 212, 160, 0.45); background: var(--clear-dim); }
+    .pill-amber { color: var(--amber); border-color: rgba(245, 166, 35, 0.5); background: var(--amber-dim); }
+    .pill-crit { color: var(--crimson); border-color: rgba(255, 42, 85, 0.65); background: var(--crimson-dim); box-shadow: 0 0 14px rgba(255, 42, 85, 0.22); }
+    .pill-kev { color: #ffd4ca; border-color: var(--kev); background: rgba(255, 94, 58, 0.28); box-shadow: 0 0 16px rgba(255, 94, 58, 0.32); }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    button {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hi);
+      background: var(--bg-panel-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--crimson);
+      background: rgba(255, 42, 85, 0.16);
+      box-shadow: 0 0 14px rgba(255, 42, 85, 0.22);
+    }
+
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-danger {
+      border-color: rgba(255, 42, 85, 0.7);
+      background: rgba(255, 42, 85, 0.18);
+      color: #ffd9e1;
+    }
+
+    .btn-clear {
+      border-color: rgba(45, 212, 160, 0.55);
+      background: rgba(45, 212, 160, 0.12);
+      color: #c8ffee;
+    }
+
+    .btn-clear:hover:not(:disabled) {
+      border-color: var(--clear);
+      background: rgba(45, 212, 160, 0.24);
+      box-shadow: 0 0 14px rgba(45, 212, 160, 0.22);
+    }
+
+    /* Grace countdown banner */
+    .grace-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .grace-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--kev);
+      background: linear-gradient(90deg, rgba(255, 42, 85, 0.24), rgba(255, 94, 58, 0.18));
+      box-shadow: 0 0 24px rgba(255, 42, 85, 0.25);
+    }
+
+    .grace-title {
+      font-family: var(--mono);
+      font-weight: 800;
+      font-size: 0.86rem;
+      color: #ffe3dc;
+      letter-spacing: 0.05em;
+    }
+
+    .grace-sub {
+      font-size: 0.8rem;
+      color: #f3c6be;
+      margin-top: 2px;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 15px 17px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 24px;
+      height: 2px;
+      background: var(--crimson);
+    }
+
+    .kpi-label {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 1.95rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      margin-top: 6px;
+      line-height: 1.1;
+    }
+
+    .kpi-note {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+
+    .val-clear { color: var(--clear); }
+    .val-amber { color: var(--amber); }
+    .val-crit { color: var(--crimson); text-shadow: 0 0 18px rgba(255, 42, 85, 0.45); }
+    .val-kev { color: var(--kev); text-shadow: 0 0 18px rgba(255, 94, 58, 0.45); }
+
+    /* Section Headers */
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 22px 0 10px;
+    }
+
+    .section-title {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--crimson);
+    }
+
+    /* Project Cards */
+    .project-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 14px;
+    }
+
+    .proj-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .proj-card.proj-crit { border-color: rgba(255, 42, 85, 0.65); }
+    .proj-card.proj-maint { border-color: var(--amber); background: linear-gradient(180deg, rgba(245, 166, 35, 0.08), var(--bg-panel)); }
+
+    .proj-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .proj-name {
+      font-family: var(--mono);
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .proj-meta {
+      font-family: var(--mono);
+      font-size: 0.71rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .gauge-track {
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+    }
+
+    .gauge-fill {
+      height: 100%;
+      border-radius: 99px;
+      transition: width 260ms ease;
+    }
+
+    .proj-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: auto;
+    }
+
+    /* Filter Bar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px 9px 0 0;
+      border-bottom: none;
+    }
+
+    .toolbar input, .toolbar select {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border-hi);
+      border-radius: 6px;
+      padding: 7px 10px;
+      outline: none;
+    }
+
+    .toolbar input { flex: 1 1 220px; }
+    .toolbar input:focus, .toolbar select:focus { border-color: var(--crimson); }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .filter-btn.active {
+      border-color: var(--crimson);
+      background: rgba(255, 42, 85, 0.24);
+      color: #fff;
+    }
+
+    /* Table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 0 0 9px 9px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+
+    thead th {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-align: left;
+      padding: 11px 13px;
+      border-bottom: 1px solid var(--border-hi);
+      background: rgba(255, 42, 85, 0.05);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 11px 13px;
+      border-bottom: 1px solid rgba(58, 18, 29, 0.65);
+      vertical-align: top;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 42, 85, 0.06);
+    }
+
+    tbody tr:last-child td { border-bottom: none; }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    a.cve-link {
+      color: #ff6b8a;
+      text-decoration: none;
+      font-family: var(--mono);
+      font-weight: 700;
+    }
+
+    a.cve-link:hover { text-decoration: underline; color: #ff9cb0; }
+
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .proj-badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .risk-cell {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .nowrap {
+      white-space: nowrap;
+    }
+
+    .b-crit { background: var(--crimson-dim); color: #ff6c8b; border: 1px solid rgba(255, 42, 85, 0.55); }
+    .b-kev { background: var(--kev-dim); color: #ff957d; border: 1px solid rgba(255, 94, 58, 0.7); }
+    .b-high { background: var(--amber-dim); color: #ffc86a; border: 1px solid rgba(245, 166, 35, 0.5); }
+    .b-fix { background: var(--clear-dim); color: #7af0ca; border: 1px solid rgba(45, 212, 160, 0.4); }
+    .b-src { background: rgba(255,255,255,0.05); color: var(--muted); border: 1px solid var(--border); }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      font-family: var(--mono);
+      color: var(--muted);
+    }
+
+    .warn-panel {
+      margin-top: 16px;
+      padding: 13px 16px;
+      border-radius: 9px;
+      border: 1px solid rgba(245, 166, 35, 0.45);
+      background: rgba(245, 166, 35, 0.08);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: #ffd791;
+    }
+
+    .warn-panel ul { margin: 8px 0 0; padding-left: 18px; }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      max-width: 420px;
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--crimson);
+      background: rgba(20, 7, 11, 0.97);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+      display: none;
+      z-index: 50;
+    }
+
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 520px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .shell { padding: 14px 12px 44px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="hud-header">
+      <div class="brand">
+        <div class="reticle" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <circle cx="20" cy="20" r="17" stroke="#ff2a55" stroke-opacity="0.45" stroke-width="1.4" />
+            <circle cx="20" cy="20" r="10.5" stroke="#ff2a55" stroke-opacity="0.32" stroke-width="1" />
+            <line x1="20" y1="1" x2="20" y2="39" stroke="#ff2a55" stroke-opacity="0.22" />
+            <line x1="1" y1="20" x2="39" y2="20" stroke="#ff2a55" stroke-opacity="0.22" />
+            <path class="sweep" d="M20 20 L20 3 A17 17 0 0 1 35 12 Z" fill="#ff2a55" fill-opacity="0.38" />
+            <circle cx="20" cy="20" r="2.4" fill="#ff2a55" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">BERTH <span>//</span> RADAR</div>
+          <div class="brand-sub">PRODUCTION CVE TELEMETRY · EPHEMERAL LOOPBACK HUD</div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <span id="defcon-pill" class="pill pill-clear"><span class="dot"></span>STATUS: LOADING</span>
+        <span id="ttl-pill" class="pill">TTL --:--</span>
+        <button id="refresh-btn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="grace-stack" class="grace-stack"></div>
+
+    <section class="kpi-grid" aria-label="Telemetry summary">
+      <div class="card">
+        <div class="kpi-label">Max CVSS Score</div>
+        <div id="kpi-max-cvss" class="kpi-val val-clear">0.0</div>
+        <div id="kpi-max-note" class="kpi-note">Across all managed projects</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Active Advisories</div>
+        <div id="kpi-total" class="kpi-val val-clear">0</div>
+        <div id="kpi-total-note" class="kpi-note">High &amp; critical (prod only)</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">CISA KEV Exploited</div>
+        <div id="kpi-kev" class="kpi-val val-clear">0</div>
+        <div id="kpi-kev-note" class="kpi-note">Actively exploited in the wild</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Maintenance (503)</div>
+        <div id="kpi-maint" class="kpi-val val-clear">0</div>
+        <div id="kpi-maint-note" class="kpi-note">Edge Caddy shielded projects</div>
+      </div>
+    </section>
+
+    <div class="section-head">
+      <div class="section-title">Managed Targets</div>
+      <div id="last-sync" class="mono" style="font-size:0.72rem;color:var(--muted);"></div>
+    </div>
+    <section id="project-grid" class="project-grid"></section>
+
+    <div class="section-head">
+      <div class="section-title">Active Advisories</div>
+      <div id="advisory-count" class="mono" style="font-size:0.72rem;color:var(--muted);"></div>
+    </div>
+
+    <div class="toolbar">
+      <select id="project-filter" aria-label="Filter by project">
+        <option value="all">ALL PROJECTS</option>
+      </select>
+      <div class="filter-pills" role="group" aria-label="Severity filter">
+        <button type="button" class="filter-btn active" data-sev="all">All</button>
+        <button type="button" class="filter-btn" data-sev="kev">KEV Only</button>
+        <button type="button" class="filter-btn" data-sev="crit">Crit &ge;9.0</button>
+        <button type="button" class="filter-btn" data-sev="high">High &ge;7.0</button>
+      </div>
+      <input id="search-input" type="search" placeholder="Search CVE / GHSA / package / source..." autocomplete="off" />
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Project</th>
+            <th>Advisory</th>
+            <th>CVSS / Risk</th>
+            <th>EPSS</th>
+            <th>Package &amp; Fix</th>
+            <th>Source</th>
+            <th>Title</th>
+          </tr>
+        </thead>
+        <tbody id="advisory-tbody">
+          <tr><td colspan="7" class="empty-state">Loading telemetry...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="warnings-box" class="warn-panel" style="display:none;"></div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // Strip one-time ?token=... from the URL bar immediately after cookie exchange
+    if (window.location.search.includes('token=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    const state = {
+      reports: [],
+      expiresAt: null,
+      projectFilter: 'all',
+      sevFilter: 'all',
+      search: ''
+    };
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4200);
+    }
+
+    function fmtRel(iso) {
+      if (!iso) return 'never scanned';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+      if (diff < 60) return diff + 's ago';
+      if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+      if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+      return Math.floor(diff / 86400) + 'd ago';
+    }
+
+    function fmtCountdown(iso) {
+      const ms = new Date(iso).getTime() - Date.now();
+      if (isNaN(ms) || ms <= 0) return '00:00';
+      const total = Math.floor(ms / 1000);
+      const m = String(Math.floor(total / 60)).padStart(2, '0');
+      const s = String(total % 60).padStart(2, '0');
+      return m + ':' + s;
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = Object.assign({ 'X-Radar-Action': '1' }, opts.headers || {});
+      const resp = await fetch(url, Object.assign({}, opts, { headers, credentials: 'same-origin' }));
+      if (resp.status === 401) {
+        throw new Error('Session expired or unauthorized — reopen with `berth-deploy radar ui`');
+      }
+      const text = await resp.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
+      if (!resp.ok) {
+        throw new Error(data.error || data.message || ('HTTP ' + resp.status));
+      }
+      return data;
+    }
+
+    async function refreshStatus() {
+      try {
+        const data = await apiFetch('/api/radar/status');
+        state.reports = Array.isArray(data.reports) ? data.reports : [];
+        state.expiresAt = data.expiresAt || null;
+        document.getElementById('last-sync').textContent = 'SYNC ' + new Date().toLocaleTimeString();
+        syncProjectDropdown();
+        renderAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function syncProjectDropdown() {
+      const sel = document.getElementById('project-filter');
+      const prev = state.projectFilter;
+      const names = state.reports.map(r => r.project).sort();
+      sel.innerHTML = '<option value="all">ALL PROJECTS (' + names.length + ')</option>' +
+        names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+      if (names.includes(prev)) {
+        sel.value = prev;
+      } else {
+        state.projectFilter = 'all';
+        sel.value = 'all';
+      }
+    }
+
+    function renderAll() {
+      const reports = state.reports;
+      let maxScore = 0;
+      let totalAdv = 0;
+      let totalKev = 0;
+      let maintCount = 0;
+      const warnings = [];
+
+      for (const r of reports) {
+        if ((r.maxScore || 0) > maxScore) maxScore = r.maxScore || 0;
+        const list = Array.isArray(r.advisories) ? r.advisories : [];
+        totalAdv += list.length;
+        totalKev += list.filter(a => a.kev).length;
+        if (r.maintenanceActive) maintCount += 1;
+        for (const w of (r.scannerWarnings || [])) {
+          warnings.push('[' + r.project + '] ' + w);
+        }
+        for (const ex of (r.expiredIgnores || [])) {
+          warnings.push('[' + r.project + '] Expired ignore: ' + ex.id + ' (expired ' + ex.expiresAt + ')');
+        }
+      }
+
+      if (state.expiresAt) {
+        document.getElementById('ttl-pill').textContent = 'TTL ' + fmtCountdown(state.expiresAt);
+      }
+
+      // Header DEFCON pill
+      const pill = document.getElementById('defcon-pill');
+      if (totalKev > 0) {
+        pill.className = 'pill pill-kev';
+        pill.innerHTML = '<span class="dot"></span>EXPLOITED KEV ACTIVE';
+      } else if (maxScore >= 9.0) {
+        pill.className = 'pill pill-crit';
+        pill.innerHTML = '<span class="dot"></span>CRITICAL THREAT ' + maxScore.toFixed(1);
+      } else if (maxScore >= 7.0) {
+        pill.className = 'pill pill-amber';
+        pill.innerHTML = '<span class="dot"></span>HIGH ADVISORY ' + maxScore.toFixed(1);
+      } else {
+        pill.className = 'pill pill-clear';
+        pill.innerHTML = '<span class="dot"></span>PERIMETER CLEAR';
+      }
+
+      // KPIs
+      const kMax = document.getElementById('kpi-max-cvss');
+      kMax.textContent = maxScore.toFixed(1);
+      kMax.className = 'kpi-val ' + (maxScore >= 9.0 ? 'val-crit' : maxScore >= 7.0 ? 'val-amber' : 'val-clear');
+
+      const kTot = document.getElementById('kpi-total');
+      kTot.textContent = String(totalAdv);
+      kTot.className = 'kpi-val ' + (totalAdv > 0 ? 'val-amber' : 'val-clear');
+
+      const kKev = document.getElementById('kpi-kev');
+      kKev.textContent = String(totalKev);
+      kKev.className = 'kpi-val ' + (totalKev > 0 ? 'val-kev' : 'val-clear');
+
+      const kMaint = document.getElementById('kpi-maint');
+      kMaint.textContent = String(maintCount);
+      kMaint.className = 'kpi-val ' + (maintCount > 0 ? 'val-amber' : 'val-clear');
+
+      renderGraceBanners();
+      renderProjects();
+      renderAdvisories();
+
+      const warnBox = document.getElementById('warnings-box');
+      if (warnings.length > 0) {
+        warnBox.style.display = 'block';
+        warnBox.innerHTML = '<strong>SCANNER WARNINGS &amp; EXPIRED IGNORES (' + warnings.length + ')</strong><ul>' +
+          warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>';
+      } else {
+        warnBox.style.display = 'none';
+      }
+    }
+
+    function renderGraceBanners() {
+      const box = document.getElementById('grace-stack');
+      const active = state.reports.filter(r => r.maintenanceGraceUntil && !r.maintenanceActive);
+      if (active.length === 0) {
+        box.innerHTML = '';
+        return;
+      }
+      box.innerHTML = active.map(r => {
+        return '<div class="grace-banner">' +
+          '<div>' +
+            '<div class="grace-title">KEV AUTO-MAINTENANCE COUNTDOWN · ' + esc(r.project) + ' · <span data-countdown="' + esc(r.maintenanceGraceUntil) + '">' + fmtCountdown(r.maintenanceGraceUntil) + '</span></div>' +
+            '<div class="grace-sub">Edge Caddy will switch to 503 maintenance mode when the grace timer reaches 00:00.</div>' +
+          '</div>' +
+          '<button type="button" class="btn-danger" data-cancel-grace="' + esc(r.project) + '">Cancel Countdown</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    function renderProjects() {
+      const grid = document.getElementById('project-grid');
+      if (state.reports.length === 0) {
+        grid.innerHTML = '<div class="card"><div class="empty-state">No projects registered in berth-deploy daemon yet.</div></div>';
+        return;
+      }
+      grid.innerHTML = state.reports.map(r => {
+        const score = Number(r.maxScore || 0);
+        const pct = Math.min(100, Math.round(score * 10));
+        const fillColor = r.hasKev ? 'var(--kev)' : score >= 9.0 ? 'var(--crimson)' : score >= 7.0 ? 'var(--amber)' : 'var(--clear)';
+        const cardCls = r.maintenanceActive ? 'proj-card proj-maint' : (r.hasKev || score >= 9.0) ? 'proj-card proj-crit' : 'proj-card';
+        const advLen = (r.advisories || []).length;
+        const badges = [];
+        if (r.maintenanceActive) badges.push('<span class="badge b-high">503 MAINT</span>');
+        if (r.hasKev) badges.push('<span class="badge b-kev">KEV</span>');
+        if (score >= 9.0) badges.push('<span class="badge b-crit">' + score.toFixed(1) + '</span>');
+        else if (score >= 7.0) badges.push('<span class="badge b-high">' + score.toFixed(1) + '</span>');
+        else badges.push('<span class="badge b-fix">' + score.toFixed(1) + '</span>');
+
+        const maintBtn = r.maintenanceActive
+          ? '<button type="button" class="btn-clear" data-maint-off="' + esc(r.project) + '">Restore Live (503 Off)</button>'
+          : '<button type="button" class="btn-danger" data-maint-on="' + esc(r.project) + '">Maintenance 503</button>';
+
+        return '<article class="' + cardCls + '">' +
+          '<div class="proj-top">' +
+            '<div>' +
+              '<div class="proj-name">' + esc(r.project) + '</div>' +
+              '<div class="proj-meta">' + advLen + ' advisory(s) · ' + (r.ignoredCount || 0) + ' ignored · ' + esc(fmtRel(r.checkedAt)) + '</div>' +
+            '</div>' +
+            '<div class="proj-badges">' + badges.join('') + '</div>' +
+          '</div>' +
+          '<div class="gauge-track"><div class="gauge-fill" style="width:' + pct + '%;background:' + fillColor + ';"></div></div>' +
+          (r.maintenanceReason ? '<div class="proj-meta" style="color:#ffd791;">Reason: ' + esc(r.maintenanceReason) + '</div>' : '') +
+          '<div class="proj-actions">' +
+            '<button type="button" data-scan="' + esc(r.project) + '">Scan Now</button>' +
+            maintBtn +
+          '</div>' +
+        '</article>';
+      }).join('');
+    }
+
+    function renderAdvisories() {
+      const rows = [];
+      const q = state.search.trim().toLowerCase();
+
+      for (const r of state.reports) {
+        if (state.projectFilter !== 'all' && r.project !== state.projectFilter) continue;
+        for (const a of (r.advisories || [])) {
+          if (state.sevFilter === 'kev' && !a.kev) continue;
+          if (state.sevFilter === 'crit' && a.score < 9.0) continue;
+          if (state.sevFilter === 'high' && a.score < 7.0) continue;
+          if (q) {
+            const hay = (r.project + ' ' + a.id + ' ' + a.package + ' ' + a.source + ' ' + (a.title || '')).toLowerCase();
+            if (!hay.includes(q)) continue;
+          }
+          rows.push({ project: r.project, a });
+        }
+      }
+
+      rows.sort((x, y) => (Number(y.a.kev) - Number(x.a.kev)) || (y.a.score - x.a.score) || x.a.id.localeCompare(y.a.id));
+      document.getElementById('advisory-count').textContent = rows.length + ' SHOWN';
+
+      const tbody = document.getElementById('advisory-tbody');
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No matching active advisories.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map(({ project, a }) => {
+        const osv = 'https://osv.dev/vulnerability/' + encodeURIComponent(a.id);
+        const scoreCls = a.score >= 9.0 ? 'b-crit' : 'b-high';
+        const kevHtml = a.kev ? '<span class="badge b-kev">KEV</span>' : '';
+        const epss = a.epss != null ? (a.epss * 100).toFixed(1) + '%' : '—';
+        const fix = a.fixedIn ? ' <span class="badge b-fix">&rarr; ' + esc(a.fixedIn) + '</span>' : '';
+        return '<tr>' +
+          '<td class="mono nowrap">' + esc(project) + '</td>' +
+          '<td class="nowrap"><a class="cve-link" href="' + osv + '" target="_blank" rel="noopener noreferrer">' + esc(a.id) + '</a></td>' +
+          '<td><div class="risk-cell"><span class="badge ' + scoreCls + '">' + Number(a.score).toFixed(1) + ' ' + esc(a.severity) + '</span>' + kevHtml + '</div></td>' +
+          '<td class="mono nowrap">' + esc(epss) + '</td>' +
+          '<td class="mono">' + esc(a.package) + '@' + esc(a.version) + fix + '</td>' +
+          '<td class="nowrap"><span class="badge b-src">' + esc(a.source) + '</span></td>' +
+          '<td>' + esc(a.title || '—') + '</td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    // Event delegation
+    document.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn) return;
+
+      if (btn.id === 'refresh-btn') {
+        await refreshStatus();
+        showToast('Telemetry refreshed');
+        return;
+      }
+
+      if (btn.dataset.sev) {
+        state.sevFilter = btn.dataset.sev;
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderAdvisories();
+        return;
+      }
+
+      if (btn.dataset.scan) {
+        const proj = btn.dataset.scan;
+        btn.disabled = true;
+        try {
+          const res = await apiFetch('/api/radar/scan/' + encodeURIComponent(proj), { method: 'POST' });
+          showToast('Started Radar scan job #' + res.jobId + ' for ' + proj);
+          setTimeout(refreshStatus, 2500);
+        } catch (e) {
+          showToast(e.message);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (btn.dataset.maintOn) {
+        const proj = btn.dataset.maintOn;
+        const reason = window.prompt('Enable Caddy 503 maintenance for "' + proj + '"? Enter internal reason:', 'Security maintenance');
+        if (reason === null) return;
+        btn.disabled = true;
+        try {
+          await apiFetch('/api/radar/maintenance/' + encodeURIComponent(proj), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: true, reason: reason || 'Security maintenance' })
+          });
+          showToast('Enabled Caddy 503 maintenance for ' + proj);
+          await refreshStatus();
+        } catch (e) {
+          showToast(e.message);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (btn.dataset.maintOff) {
+        const proj = btn.dataset.maintOff;
+        if (!window.confirm('Restore live traffic (disable 503 maintenance) for "' + proj + '"?')) return;
+        btn.disabled = true;
+        try {
+          await apiFetch('/api/radar/maintenance/' + encodeURIComponent(proj), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: false })
+          });
+          showToast('Restored live traffic for ' + proj);
+          await refreshStatus();
+        } catch (e) {
+          showToast(e.message);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (btn.dataset.cancelGrace) {
+        const proj = btn.dataset.cancelGrace;
+        btn.disabled = true;
+        try {
+          await apiFetch('/api/radar/cancel-grace/' + encodeURIComponent(proj), { method: 'POST' });
+          showToast('Cancelled KEV maintenance countdown for ' + proj);
+          await refreshStatus();
+        } catch (e) {
+          showToast(e.message);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    });
+
+    document.getElementById('project-filter').addEventListener('change', (e) => {
+      state.projectFilter = e.target.value;
+      renderAdvisories();
+    });
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderAdvisories();
+    });
+
+    // Live 1-second ticker for TTL and KEV grace countdowns
+    setInterval(() => {
+      if (state.expiresAt) {
+        document.getElementById('ttl-pill').textContent = 'TTL ' + fmtCountdown(state.expiresAt);
+      }
+      document.querySelectorAll('[data-countdown]').forEach(el => {
+        el.textContent = fmtCountdown(el.dataset.countdown);
+      });
+    }, 1000);
+
+    // Periodic telemetry refresh
+    refreshStatus();
+    setInterval(refreshStatus, 15000);
+  </script>
+</body>
+</html>

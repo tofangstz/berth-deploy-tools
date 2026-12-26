@@ -5,6 +5,9 @@ use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::jsonc::parse_jsonc;
+use crate::radar::{validate_radar_config, RadarConfig, RadarIgnoreFile};
+
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 /// Explicit `"off"` keyword used in unions so projects intentionally opt out.
@@ -83,7 +86,7 @@ impl<T> Default for InheritOrOff<T> {
 }
 
 /// Root project manifest (`deploy.jsonc`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
     /// Optional JSON Schema URL for editor validation and autocomplete.
@@ -105,6 +108,9 @@ pub struct Manifest {
     /// Alert notifications (`"inherit"`, `"off"`, or per-project webhook/Telegram).
     #[serde(default = "default_inherit_notifications")]
     pub notifications: InheritOrOff<NotificationConfig>,
+    /// Continuous post-deploy CVE monitoring (`"inherit"`, `"off"`, or per-project Radar config).
+    #[serde(default = "default_inherit_radar")]
+    pub radar: InheritOrOff<RadarConfig>,
     /// Typed `.env` variable schema.
     #[serde(default)]
     pub env: BTreeMap<String, EnvVarSpec>,
@@ -114,6 +120,10 @@ pub struct Manifest {
 }
 
 fn default_inherit_notifications() -> InheritOrOff<NotificationConfig> {
+    InheritOrOff::inherit()
+}
+
+fn default_inherit_radar() -> InheritOrOff<RadarConfig> {
     InheritOrOff::inherit()
 }
 
@@ -774,6 +784,68 @@ impl Manifest {
                             path: format!("tasks.{}.run.sql", name),
                             message: "sql cannot be empty".into(),
                         });
+                    }
+                }
+            }
+        }
+
+        // Validate Radar config and optional ignore file
+        if let Some(radar_cfg) = self.radar.as_config() {
+            issues.extend(validate_radar_config(radar_cfg, &self.env));
+            if let Some(root) = repo_root {
+                if let Some(lockfile) = radar_cfg
+                    .scan
+                    .prod_lockfile
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                {
+                    if !root.join(lockfile).is_file() {
+                        issues.push(ValidationIssue {
+                            path: "radar.scan.prodLockfile".into(),
+                            message: format!("lockfile not found: {}", lockfile),
+                        });
+                    }
+                }
+                if let Some(ignore_rel) = radar_cfg
+                    .ignore_file
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                {
+                    let ignore_path = root.join(ignore_rel);
+                    if ignore_path.is_file() {
+                        match std::fs::read_to_string(&ignore_path) {
+                            Ok(raw) => match parse_jsonc::<RadarIgnoreFile>(&raw) {
+                                Ok(parsed) => issues.extend(parsed.validate(ignore_rel)),
+                                Err(err) => issues.push(ValidationIssue {
+                                    path: ignore_rel.into(),
+                                    message: format!("failed to parse JSONC: {}", err),
+                                }),
+                            },
+                            Err(err) => issues.push(ValidationIssue {
+                                path: ignore_rel.into(),
+                                message: format!("could not read ignore file: {}", err),
+                            }),
+                        }
+                    }
+                }
+            }
+        } else if self.radar.is_inherit() {
+            if let Some(root) = repo_root {
+                let default_ignore = "deploy/radar-ignore.jsonc";
+                let ignore_path = root.join(default_ignore);
+                if ignore_path.is_file() {
+                    match std::fs::read_to_string(&ignore_path) {
+                        Ok(raw) => match parse_jsonc::<RadarIgnoreFile>(&raw) {
+                            Ok(parsed) => issues.extend(parsed.validate(default_ignore)),
+                            Err(err) => issues.push(ValidationIssue {
+                                path: default_ignore.into(),
+                                message: format!("failed to parse JSONC: {}", err),
+                            }),
+                        },
+                        Err(err) => issues.push(ValidationIssue {
+                            path: default_ignore.into(),
+                            message: format!("could not read ignore file: {}", err),
+                        }),
                     }
                 }
             }

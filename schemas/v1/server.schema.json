@@ -90,6 +90,169 @@
       ],
       "type": "object"
     },
+    "RadarConfig": {
+      "additionalProperties": false,
+      "description": "Continuous post-deploy CVE monitoring configuration (`deploy.jsonc` `radar` block).",
+      "properties": {
+        "ignoreFile": {
+          "default": "deploy/radar-ignore.jsonc",
+          "description": "Optional path (relative to repo root) to a JSONC ignore file with mandatory expiry dates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scan": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RadarScanConfig"
+            }
+          ],
+          "default": {
+            "images": []
+          },
+          "description": "Production artifacts to scan (never devDependencies)."
+        },
+        "schedule": {
+          "default": "0 */6 * * *",
+          "description": "5-field cron expression for scheduled Radar scans (default `\"0 */6 * * *\"`).",
+          "type": "string"
+        },
+        "thresholds": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RadarThresholds"
+            }
+          ],
+          "default": {
+            "autoMaintenanceOnKev": false,
+            "banner": 8.0,
+            "blockDeploy": 9.5,
+            "maintenanceGraceMinutes": 20,
+            "notify": 7.0,
+            "urgent": 9.0
+          },
+          "description": "Score thresholds and opt-in KEV maintenance guardrails."
+        },
+        "webhook": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RadarWebhookConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional internal webhook pushed to the webapp so it can render its own admin banner."
+        }
+      },
+      "type": "object"
+    },
+    "RadarScanConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "images": {
+          "default": [],
+          "description": "Compose services whose built/running images are scanned with `trivy image`. When empty, defaults to `[deploy.rolloutService]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prodLockfile": {
+          "description": "Optional lockfile relative to repo root scanned with `trivy fs --include-dev-deps=false`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RadarThresholds": {
+      "additionalProperties": false,
+      "properties": {
+        "autoMaintenanceOnKev": {
+          "default": false,
+          "description": "Opt-in automatic Caddy 503 maintenance mode on critical KEV after grace countdown (default false).",
+          "type": "boolean"
+        },
+        "banner": {
+          "default": 8.0,
+          "description": "Minimum CVSS score pushed to the optional webapp banner webhook (default 8.0).",
+          "format": "float",
+          "type": "number"
+        },
+        "blockDeploy": {
+          "default": 9.5,
+          "description": "Optional CVSS score that blocks `berth-deploy update` unless `--skip-radar` is passed (default 9.5).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "maintenanceGraceMinutes": {
+          "default": 20,
+          "description": "Cancelable grace period in minutes before automatic KEV maintenance flips Caddy to 503 (default 20).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "notify": {
+          "default": 7.0,
+          "description": "Minimum CVSS score that triggers Telegram/webhook notification (default 7.0).",
+          "format": "float",
+          "type": "number"
+        },
+        "urgent": {
+          "default": 9.0,
+          "description": "Minimum CVSS score treated as urgent critical (default 9.0).",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "RadarWebhookConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "default": "/api/internal/radar",
+          "description": "Path appended when using `service` + `port` (default `\"/api/internal/radar\"`).",
+          "type": "string"
+        },
+        "port": {
+          "description": "Container port for `service` (e.g. 3000).",
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "service": {
+          "description": "Compose service name whose container bridge IP receives the webhook (paired with `port`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokenEnv": {
+          "default": "RADAR_TOKEN",
+          "description": "`.env` secret key sent as `Authorization: Bearer <value>` (default `\"RADAR_TOKEN\"`).",
+          "type": "string"
+        },
+        "url": {
+          "description": "Explicit webhook URL (alternative to `service` + `port`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "RetentionConfig": {
       "additionalProperties": false,
       "properties": {
@@ -163,6 +326,17 @@
               "type": "null"
             }
           ]
+        },
+        "radar": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RadarConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Server-wide default Radar CVE scanning config inherited by projects with `\"radar\": \"inherit\"`."
         },
         "retention": {
           "allOf": [
@@ -286,6 +460,28 @@
       "description": "Directory where managed project repositories are cloned.",
       "type": "string"
     },
+    "radarUiPortRange": {
+      "default": [
+        18181,
+        18190
+      ],
+      "description": "Loopback port range `[start, end]` used for the ephemeral cyber-red Radar Web UI.",
+      "items": [
+        {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
     "schemaVersion": {
       "default": 1,
       "format": "uint32",
@@ -295,6 +491,11 @@
     "socketPath": {
       "default": "/run/berth-deploy-tools/daemon.sock",
       "description": "Unix domain socket path for client <-> daemon RPC.",
+      "type": "string"
+    },
+    "trivyBin": {
+      "default": "trivy",
+      "description": "Path or binary name for Trivy vulnerability scanner (default `\"trivy\"`).",
       "type": "string"
     }
   },

@@ -9,6 +9,7 @@ use berth_core::envfile::{
 };
 use berth_core::jsonc::parse_jsonc;
 use berth_core::manifest::{IngressConfig, Manifest};
+use berth_core::radar::RadarReport;
 use berth_core::rpc::*;
 use berth_core::server_config::ServerConfig;
 use berth_core::step::StepFile;
@@ -24,7 +25,7 @@ use crate::backup::{
 };
 use crate::caddy::{
     ensure_edge_caddy, is_edge_caddy_running, reload_edge_caddy, remove_project_site,
-    sync_project_site,
+    sync_project_site_with_maintenance,
 };
 use crate::certs::{install_certificates, installed_cert_days_remaining};
 use crate::compose::{
@@ -35,9 +36,16 @@ use crate::compose::{
 use crate::db::{ProjectRow, StateDb};
 use crate::git;
 use crate::logs::{read_log_file, JobLogWriter, LogHub};
-use crate::monitor::{disk_used_percent, run_health_checks};
+use crate::monitor::{
+    disk_used_percent, resolve_notifications, run_health_checks, send_notification,
+};
 use crate::offsite::S3Client;
 use crate::pgweb::PgwebRegistry;
+use crate::radar::{
+    process_radar_report, push_radar_webhook, resolve_radar_config, scan_project_artifacts,
+    should_block_deploy, MaintenanceGraceRegistry,
+};
+use crate::radar_ui::RadarUiRegistry;
 use crate::scheduler::spawn_background_loops;
 use crate::self_update::perform_self_update;
 use crate::steps::{
@@ -51,6 +59,8 @@ pub struct DaemonState {
     pub db: StateDb,
     pub logs: LogHub,
     pub pgweb: PgwebRegistry,
+    pub radar_grace: MaintenanceGraceRegistry,
+    pub radar_ui: RadarUiRegistry,
     project_locks: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
     active_jobs: Arc<Mutex<HashMap<String, (i64, String)>>>,
 }
@@ -65,6 +75,8 @@ impl DaemonState {
             db,
             logs: LogHub::new(),
             pgweb: PgwebRegistry::default(),
+            radar_grace: MaintenanceGraceRegistry::default(),
+            radar_ui: RadarUiRegistry::default(),
             project_locks: Arc::new(Mutex::new(HashMap::new())),
             active_jobs: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -232,6 +244,211 @@ impl DaemonState {
         })
     }
 
+    pub async fn start_radar_scan_job(
+        &self,
+        project: String,
+        push_webhook: bool,
+    ) -> Result<(i64, String, String)> {
+        let proj_row = self
+            .db
+            .get_project(&project)?
+            .with_context(|| format!("unknown project '{}'", project))?;
+        self.spawn_project_job(project, "radar".into(), move |state, log| async move {
+            let repo_path = PathBuf::from(&proj_row.repo_path);
+            let (manifest, _) = berth_core::validate_repository(&repo_path)?;
+            if manifest.radar.is_off() {
+                bail!(
+                    "radar is explicitly disabled ('off') in deploy.jsonc for '{}'",
+                    manifest.project.name
+                );
+            }
+            let radar_cfg = resolve_radar_config(&manifest, &state.config).unwrap_or_default();
+            let ov = ensure_edge_override(&state.config, &manifest)?;
+            let fresh_row = state
+                .db
+                .get_project(&manifest.project.name)?
+                .unwrap_or(proj_row);
+            let grace_until = state.radar_grace.grace_until(&manifest.project.name);
+
+            log.section(&format!("Radar CVE scan for '{}'", manifest.project.name));
+            let report = scan_project_artifacts(
+                &state.config,
+                &repo_path,
+                &manifest,
+                ov.as_deref(),
+                &radar_cfg,
+                fresh_row.maintenance_active,
+                fresh_row.maintenance_reason,
+                grace_until,
+                Some(&log),
+            )
+            .await;
+
+            for w in &report.scanner_warnings {
+                log.line(format!("WARN: {}", w));
+            }
+
+            let saved = process_radar_report(
+                &state,
+                &repo_path,
+                &manifest,
+                ov.as_deref(),
+                &radar_cfg,
+                report,
+                push_webhook,
+                Some(&log),
+            )
+            .await?;
+
+            if saved.advisories.is_empty() {
+                Ok("clean (0 high/critical production advisories)".into())
+            } else {
+                Ok(format!(
+                    "max CVSS {:.1}{} — {} active advisory(s), {} ignored",
+                    saved.max_score,
+                    if saved.has_kev { " [KEV]" } else { "" },
+                    saved.advisories.len(),
+                    saved.ignored_count
+                ))
+            }
+        })
+    }
+
+    pub fn collect_radar_reports(&self, project: Option<&str>) -> Result<Vec<RadarReport>> {
+        let rows = match project {
+            Some(p) => vec![self
+                .db
+                .get_project(p)?
+                .with_context(|| format!("unknown project '{}'", p))?],
+            None => self.db.list_projects()?,
+        };
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let grace_until = self.radar_grace.grace_until(&row.name);
+            let report = match self.db.get_radar_report(&row.name)? {
+                Some(mut r) => {
+                    r.maintenance_active = row.maintenance_active;
+                    r.maintenance_reason = row.maintenance_reason.clone();
+                    r.maintenance_grace_until = grace_until;
+                    r
+                }
+                None => RadarReport {
+                    project: row.name.clone(),
+                    checked_at: row.created_at,
+                    max_score: 0.0,
+                    has_kev: false,
+                    maintenance_active: row.maintenance_active,
+                    maintenance_reason: row.maintenance_reason.clone(),
+                    maintenance_grace_until: grace_until,
+                    scanner_warnings: vec!["No Radar scan recorded yet".into()],
+                    advisories: Vec::new(),
+                    ignored_count: 0,
+                    expired_ignores: Vec::new(),
+                },
+            };
+            out.push(report);
+        }
+        Ok(out)
+    }
+
+    pub async fn set_project_maintenance(
+        &self,
+        project: &str,
+        enabled: bool,
+        reason: Option<String>,
+    ) -> Result<()> {
+        let row = self
+            .db
+            .get_project(project)?
+            .with_context(|| format!("unknown project '{}'", project))?;
+        let repo_path = PathBuf::from(&row.repo_path);
+        let (manifest, _) = berth_core::validate_repository(&repo_path)?;
+        if matches!(manifest.ingress, IngressConfig::Off {}) {
+            bail!(
+                "project '{}' has ingress mode 'off'; Caddy 503 maintenance is unavailable",
+                project
+            );
+        }
+
+        self.radar_grace.cancel(project);
+        let env = load_project_env(&repo_path);
+        let eff_reason = if enabled {
+            Some(
+                reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Security maintenance")
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+
+        sync_project_site_with_maintenance(
+            &self.config,
+            &repo_path,
+            &manifest,
+            &env,
+            eff_reason.as_deref(),
+        )
+        .await?;
+
+        self.db
+            .set_maintenance(project, enabled, eff_reason.as_deref())?;
+
+        if let Some(mut saved) = self.db.get_radar_report(project)? {
+            saved.maintenance_active = enabled;
+            saved.maintenance_reason = eff_reason.clone();
+            saved.maintenance_grace_until = None;
+            let _ = self.db.save_radar_report(&saved);
+
+            if let Some(radar_cfg) = resolve_radar_config(&manifest, &self.config) {
+                if let Some(wh) = &radar_cfg.webhook {
+                    let ov = ensure_edge_override(&self.config, &manifest).ok().flatten();
+                    let _ = push_radar_webhook(
+                        &repo_path,
+                        &manifest,
+                        ov.as_deref(),
+                        wh,
+                        &radar_cfg.thresholds,
+                        &saved,
+                    )
+                    .await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn cancel_maintenance_grace(&self, project: &str) -> bool {
+        let cancelled = self.radar_grace.cancel(project);
+        if cancelled {
+            if let Ok(Some(mut saved)) = self.db.get_radar_report(project) {
+                saved.maintenance_grace_until = None;
+                let _ = self.db.save_radar_report(&saved);
+            }
+            if let Ok(Some(row)) = self.db.get_project(project) {
+                if let Ok((manifest, _)) =
+                    berth_core::validate_repository(Path::new(&row.repo_path))
+                {
+                    if let Some(notif) = resolve_notifications(&manifest, &self.config) {
+                        let _ = send_notification(
+                            notif,
+                            project,
+                            "info",
+                            "Automatic Caddy 503 maintenance countdown was cancelled by operator.",
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+        cancelled
+    }
+
     async fn build_project_summary(&self, row: &ProjectRow) -> ProjectSummary {
         let repo_path = PathBuf::from(&row.repo_path);
         let manifest_opt = berth_core::validate_repository(&repo_path)
@@ -277,6 +494,8 @@ impl DaemonState {
         let incoming_commits =
             git::local_behind_count(&repo_path, row.deployed_sha.as_deref(), &row.branch).await;
 
+        let radar_report = self.db.get_radar_report(&row.name).ok().flatten();
+
         ProjectSummary {
             name: row.name.clone(),
             git_url: row.git_url.clone(),
@@ -297,6 +516,9 @@ impl DaemonState {
             last_verify_ok: row.last_verify_ok,
             cert_days_remaining,
             pgweb_url: self.pgweb.active_url(&row.name),
+            radar_max_score: radar_report.as_ref().map(|r| r.max_score),
+            radar_has_kev: radar_report.as_ref().is_some_and(|r| r.has_kev),
+            maintenance_active: row.maintenance_active,
         }
     }
 
@@ -507,6 +729,8 @@ impl DaemonState {
                     last_verify_ok: None,
                     deployed_sha: None,
                     last_deployed_at: None,
+                    maintenance_active: false,
+                    maintenance_reason: None,
                 };
                 self.db.upsert_project(&row)?;
                 let summary = self.build_project_summary(&row).await;
@@ -534,6 +758,7 @@ impl DaemonState {
                 }
                 let _ = remove_project_site(&self.config, &project).await;
                 let _ = self.pgweb.close(&project).await;
+                self.radar_grace.cancel(&project);
                 self.db.delete_project(&project)?;
                 if delete_files && repo_path.is_dir() {
                     let _ = std::fs::remove_dir_all(&repo_path);
@@ -553,6 +778,7 @@ impl DaemonState {
                 project,
                 force_rebuild,
                 target_ref,
+                skip_radar,
             } => {
                 let row = self
                     .db
@@ -669,12 +895,112 @@ impl DaemonState {
                             &log,
                         )
                         .await?;
+
+                        // Pre-rollout Radar CVE scan (fail-open on scanner/network error; --skip-radar bypasses)
+                        let mut pre_rollout_radar = None;
+                        if !skip_radar {
+                            if let Some(radar_cfg) =
+                                resolve_radar_config(&manifest, &state.config)
+                            {
+                                log.section("Pre-rollout Radar CVE scan");
+                                let fresh_row = state
+                                    .db
+                                    .get_project(&manifest.project.name)
+                                    .ok()
+                                    .flatten();
+                                let maint_active =
+                                    fresh_row.as_ref().is_some_and(|r| r.maintenance_active);
+                                let maint_reason =
+                                    fresh_row.and_then(|r| r.maintenance_reason);
+                                let grace_until =
+                                    state.radar_grace.grace_until(&manifest.project.name);
+                                let report = scan_project_artifacts(
+                                    &state.config,
+                                    &repo_path,
+                                    &manifest,
+                                    ov.as_deref(),
+                                    &radar_cfg,
+                                    maint_active,
+                                    maint_reason,
+                                    grace_until,
+                                    Some(&log),
+                                )
+                                .await;
+                                for w in &report.scanner_warnings {
+                                    log.line(format!("WARN (Radar fail-open): {}", w));
+                                }
+                                let notable: Vec<_> = report
+                                    .advisories
+                                    .iter()
+                                    .filter(|a| {
+                                        a.score >= radar_cfg.thresholds.notify || a.kev
+                                    })
+                                    .collect();
+                                if !notable.is_empty() {
+                                    log.line(format!(
+                                        "WARN: Radar found {} high/critical production advisory(s) (max CVSS {:.1}, KEV={})",
+                                        notable.len(),
+                                        report.max_score,
+                                        report.has_kev
+                                    ));
+                                    for a in notable.iter().take(6) {
+                                        log.line(format!(
+                                            "  {} {:.1}{} ({}@{})",
+                                            a.id,
+                                            a.score,
+                                            if a.kev { " [KEV]" } else { "" },
+                                            a.package,
+                                            a.version
+                                        ));
+                                    }
+                                }
+                                if let Some(block_msg) =
+                                    should_block_deploy(&report, &radar_cfg.thresholds)
+                                {
+                                    let _ = state.db.save_radar_report(&report);
+                                    bail!("{}", block_msg);
+                                }
+                                pre_rollout_radar = Some((radar_cfg, report));
+                            }
+                        } else {
+                            log.line("Skipping pre-rollout Radar scan (--skip-radar).");
+                        }
+
                         rollout_stack(&repo_path, &manifest, ov.as_deref(), &log).await?;
 
-                        // Sync shared edge Caddy after rollout succeeds
+                        // Sync shared edge Caddy after rollout succeeds (preserving active maintenance mode)
                         if !matches!(manifest.ingress, IngressConfig::Off {}) {
                             log.section("Validating & reloading shared edge Caddy");
-                            sync_project_site(&state.config, &repo_path, &manifest, &env).await?;
+                            let maint_reason = state
+                                .db
+                                .get_project(&manifest.project.name)?
+                                .filter(|r| r.maintenance_active)
+                                .map(|r| {
+                                    r.maintenance_reason
+                                        .unwrap_or_else(|| "Security maintenance".into())
+                                });
+                            sync_project_site_with_maintenance(
+                                &state.config,
+                                &repo_path,
+                                &manifest,
+                                &env,
+                                maint_reason.as_deref(),
+                            )
+                            .await?;
+                        }
+
+                        if let Some((radar_cfg, report)) = pre_rollout_radar {
+                            let _ = process_radar_report(
+                                &state,
+                                &repo_path,
+                                &manifest,
+                                ov.as_deref(),
+                                &radar_cfg,
+                                report,
+                                true,
+                                Some(&log),
+                            )
+                            .await;
                         }
 
                         // Record the live commit & applied .env as soon as rollout + ingress succeed so
@@ -766,7 +1092,22 @@ impl DaemonState {
 
                         if !matches!(manifest.ingress, IngressConfig::Off {}) {
                             log.section("Updating shared edge Caddy site");
-                            sync_project_site(&state.config, &repo_path, &manifest, &env).await?;
+                            let maint_reason = state
+                                .db
+                                .get_project(&manifest.project.name)?
+                                .filter(|r| r.maintenance_active)
+                                .map(|r| {
+                                    r.maintenance_reason
+                                        .unwrap_or_else(|| "Security maintenance".into())
+                                });
+                            sync_project_site_with_maintenance(
+                                &state.config,
+                                &repo_path,
+                                &manifest,
+                                &env,
+                                maint_reason.as_deref(),
+                            )
+                            .await?;
                         }
                         let fp = stack_fingerprint(&env, &manifest);
                         state
@@ -1115,6 +1456,67 @@ impl DaemonState {
                     message: format!("Closed pgweb for '{}'", project),
                 })
             }
+            RpcRequest::StartRadarScan {
+                project,
+                push_webhook,
+            } => {
+                let (job_id, p, a) = self.start_radar_scan_job(project, push_webhook).await?;
+                Ok(RpcResponse::JobStarted {
+                    job_id,
+                    project: p,
+                    action: a,
+                })
+            }
+            RpcRequest::GetRadarStatus { project } => {
+                let reports = self.collect_radar_reports(project.as_deref())?;
+                Ok(RpcResponse::RadarStatus(reports))
+            }
+            RpcRequest::SetMaintenance {
+                project,
+                enabled,
+                reason,
+            } => {
+                self.set_project_maintenance(&project, enabled, reason)
+                    .await?;
+                Ok(RpcResponse::Ok {
+                    message: if enabled {
+                        format!("Enabled Caddy 503 maintenance for '{}'", project)
+                    } else {
+                        format!(
+                            "Disabled Caddy 503 maintenance for '{}' (live traffic restored)",
+                            project
+                        )
+                    },
+                })
+            }
+            RpcRequest::CancelMaintenanceGrace { project } => {
+                let cancelled = self.cancel_maintenance_grace(&project).await;
+                Ok(RpcResponse::Ok {
+                    message: if cancelled {
+                        format!("Cancelled KEV maintenance countdown for '{}'", project)
+                    } else {
+                        format!("No active KEV maintenance countdown for '{}'", project)
+                    },
+                })
+            }
+            RpcRequest::StartRadarUi { ttl_minutes } => {
+                let info = self
+                    .radar_ui
+                    .start(self.clone(), ttl_minutes.unwrap_or(60))
+                    .await?;
+                Ok(RpcResponse::RadarUiStatus(Some(info)))
+            }
+            RpcRequest::StopRadarUi => {
+                let stopped = self.radar_ui.stop();
+                Ok(RpcResponse::Ok {
+                    message: if stopped {
+                        "Stopped ephemeral Radar Web UI".into()
+                    } else {
+                        "Radar Web UI is not running".into()
+                    },
+                })
+            }
+            RpcRequest::GetRadarUiStatus => Ok(RpcResponse::RadarUiStatus(self.radar_ui.status())),
             RpcRequest::StartSelfUpdate => {
                 let (job_id, p, a) = self.spawn_project_job(
                     "server".into(),

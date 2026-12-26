@@ -16,6 +16,7 @@ sha2.workspace = true
 hex.workspace = true
 regex.workspace = true
 url.workspace = true
+croner.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

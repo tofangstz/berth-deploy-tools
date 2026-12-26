@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "RadarIgnoreEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "description": "Mandatory expiry date (`YYYY-MM-DD`). Expired entries automatically stop suppressing alerts.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Per-project CVE ignore file (`deploy/radar-ignore.jsonc`).",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ignore": {
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/RadarIgnoreEntry"
+      },
+      "type": "array"
+    },
+    "schemaVersion": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "title": "RadarIgnoreFile",
+  "type": "object"
+}

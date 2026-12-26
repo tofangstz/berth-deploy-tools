@@ -2,6 +2,7 @@ pub mod caddy_template;
 pub mod envfile;
 pub mod jsonc;
 pub mod manifest;
+pub mod radar;
 pub mod rpc;
 pub mod server_config;
 pub mod step;
