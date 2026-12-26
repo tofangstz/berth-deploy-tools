@@ -3,42 +3,32 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Berth Radar — Vulnerability &amp; Risk Console</title>
+  <title>Berth Radar — Security Workspace</title>
   <style>
     :root {
-      --bg: #0b0e14;
-      --surface: #111620;
-      --surface-2: #171d2a;
-      --surface-hover: #1b2231;
-      --border: #232b3a;
-      --border-strong: #323d52;
-      --text: #f1f5f9;
-      --text-2: #cbd5e1;
-      --muted: #8b97ab;
+      --bg-shell: #151616;
+      --bg-pane: #101111;
+      --bg-elev: #1b1d1d;
+      --bg-active: #242626;
+      --bg-hover: #1d1f1f;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
 
-      --accent: #e11d48;
-      --accent-soft: rgba(225, 29, 72, 0.12);
-      --accent-border: rgba(225, 29, 72, 0.34);
+      --text: #eceeed;
+      --text-2: #b4b8b8;
+      --muted: #787d7d;
 
-      --crit: #fb7185;
-      --crit-bg: rgba(225, 29, 72, 0.12);
-      --crit-border: rgba(244, 63, 94, 0.32);
-
-      --kev: #fb923c;
-      --kev-bg: rgba(234, 88, 12, 0.14);
-      --kev-border: rgba(251, 146, 60, 0.38);
-
-      --amber: #fbbf24;
-      --amber-bg: rgba(245, 158, 11, 0.11);
-      --amber-border: rgba(251, 191, 36, 0.32);
-
-      --ok: #34d399;
-      --ok-bg: rgba(16, 185, 129, 0.11);
-      --ok-border: rgba(52, 211, 153, 0.3);
+      --rose: #e55365;
+      --rose-bg: rgba(229, 83, 101, 0.13);
+      --orange: #e38b4f;
+      --orange-bg: rgba(227, 139, 79, 0.14);
+      --amber: #d9a74a;
+      --amber-bg: rgba(217, 167, 74, 0.13);
+      --mint: #4cc38a;
+      --mint-bg: rgba(76, 195, 138, 0.12);
 
       --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
       --mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
-      --radius: 10px;
     }
 
     * { box-sizing: border-box; }
@@ -46,190 +36,363 @@
     html, body {
       margin: 0;
       min-height: 100%;
-      background: var(--bg);
+      background: var(--bg-shell);
       color: var(--text);
       font-family: var(--sans);
       font-size: 14px;
-      line-height: 1.5;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Top navigation bar */
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: rgba(11, 14, 20, 0.88);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
+    .app {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      min-height: 100vh;
     }
 
-    .topbar-inner {
-      max-width: 1360px;
-      margin: 0 auto;
-      padding: 14px 24px;
+    /* Left Rail */
+    .sidebar {
+      padding: 18px 14px;
       display: flex;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 18px;
+      background: var(--bg-shell);
+    }
+
+    .brand-row {
+      display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      padding: 2px 6px;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 9px;
+      font-weight: 600;
+      font-size: 0.94rem;
+      letter-spacing: -0.01em;
     }
 
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: var(--surface-2);
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: #272929;
       border: 1px solid var(--border-strong);
       display: grid;
       place-items: center;
-      flex: 0 0 34px;
     }
 
-    .brand-mark svg {
-      width: 20px;
-      height: 20px;
+    .brand-icon svg { width: 14px; height: 14px; }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
     }
 
-    .brand-name {
-      font-size: 0.98rem;
-      font-weight: 650;
-      letter-spacing: -0.01em;
+    .icon-btn:hover {
+      background: var(--bg-elev);
       color: var(--text);
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-label {
+      font-size: 0.72rem;
+      font-weight: 550;
+      color: var(--muted);
+      padding: 4px 10px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 0.84rem;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+
+    .nav-item.active {
+      background: var(--bg-active);
+      color: var(--text);
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .nav-left span.truncate {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .nav-count {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: 0 0 7px;
+      background: var(--muted);
+    }
+
+    .dot-rose { background: var(--rose); }
+    .dot-orange { background: var(--orange); }
+    .dot-amber { background: var(--amber); }
+    .dot-mint { background: var(--mint); }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 10px 10px 4px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .foot-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Main Workspace Frame */
+    .workspace-wrap {
+      padding: 12px 12px 12px 0;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .workspace {
+      flex: 1;
+      background: var(--bg-pane);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Top Pill Bar (matches reference Inbox / filter pills) */
+    .pane-header {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .pill-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .pill-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 9px;
+      background: var(--bg-elev);
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .pill-title .count {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .v-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 3px;
+    }
+
+    .chip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 0.78rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .chip-btn:hover {
+      background: var(--bg-elev);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .chip-btn.active {
+      background: var(--bg-active);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .search-box {
+      position: relative;
+      flex: 0 1 260px;
+      min-width: 180px;
+    }
+
+    .search-box input {
+      width: 100%;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 0.8rem;
+      outline: none;
+    }
+
+    .search-box input::placeholder { color: var(--muted); }
+    .search-box input:focus { border-color: var(--border-strong); }
+
+    /* Workspace Content */
+    .pane-body {
+      padding: 18px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Metric Strip */
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .metric {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 15px;
+    }
+
+    .metric-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 1.55rem;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      margin-top: 6px;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-sub {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    /* Group Header Bar (matches `v Today 5` bar) */
+    .group-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      font-weight: 550;
+      color: var(--text-2);
+    }
+
+    .group-bar-left {
       display: flex;
       align-items: center;
       gap: 8px;
     }
 
-    .brand-tag {
-      font-size: 0.7rem;
-      font-weight: 600;
-      color: var(--muted);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      padding: 1px 7px;
-      border-radius: 99px;
-    }
-
-    .brand-sub {
-      font-size: 0.76rem;
-      color: var(--muted);
-    }
-
-    .topbar-right {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .status-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      padding: 5px 11px;
-      border-radius: 99px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text-2);
-    }
-
-    .status-chip.is-ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
-    .status-chip.is-amber { color: var(--amber); border-color: var(--amber-border); background: var(--amber-bg); }
-    .status-chip.is-crit { color: var(--crit); border-color: var(--crit-border); background: var(--crit-bg); }
-
-    .status-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: currentColor;
-    }
-
-    .ttl-chip {
+    .group-bar .count {
       font-family: var(--mono);
-      font-size: 0.75rem;
-      font-variant-numeric: tabular-nums;
       color: var(--muted);
-      padding: 5px 10px;
-      border-radius: 7px;
-      background: var(--surface);
-      border: 1px solid var(--border);
+      font-size: 0.76rem;
     }
 
-    .shell {
-      max-width: 1360px;
-      margin: 0 auto;
-      padding: 24px 24px 64px;
-    }
-
-    /* Buttons */
-    button {
-      font-family: var(--sans);
-      font-size: 0.8rem;
-      font-weight: 550;
-      padding: 6px 12px;
-      border-radius: 7px;
-      border: 1px solid var(--border-strong);
-      background: var(--surface-2);
-      color: var(--text);
-      cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-    }
-
-    button:hover:not(:disabled) {
-      background: var(--surface-hover);
-      border-color: #46536e;
-    }
-
-    button:disabled { opacity: 0.48; cursor: not-allowed; }
-
-    .btn-ghost {
-      background: transparent;
-      border-color: var(--border);
-      color: var(--text-2);
-    }
-
-    .btn-ghost:hover:not(:disabled) {
-      background: var(--surface-2);
-      color: var(--text);
-    }
-
-    .btn-danger {
-      background: var(--crit-bg);
-      border-color: var(--crit-border);
-      color: var(--crit);
-    }
-
-    .btn-danger:hover:not(:disabled) {
-      background: rgba(225, 29, 72, 0.2);
-      border-color: rgba(244, 63, 94, 0.55);
-    }
-
-    .btn-ok {
-      background: var(--ok-bg);
-      border-color: var(--ok-border);
-      color: var(--ok);
-    }
-
-    .btn-ok:hover:not(:disabled) {
-      background: rgba(16, 185, 129, 0.18);
-      border-color: rgba(52, 211, 153, 0.52);
-    }
-
-    /* Grace countdown notice */
+    /* Grace banner (clean, no thick side bar) */
     .grace-stack {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      margin-bottom: 20px;
+      gap: 8px;
     }
 
     .grace-banner {
@@ -237,518 +400,455 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding: 14px 18px;
-      border-radius: var(--radius);
-      border: 1px solid var(--crit-border);
-      border-left: 3px solid var(--accent);
-      background: var(--surface);
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: var(--rose-bg);
+      border: 1px solid rgba(229, 83, 101, 0.28);
     }
 
     .grace-title {
-      font-weight: 650;
-      font-size: 0.9rem;
+      font-weight: 600;
+      font-size: 0.85rem;
       color: var(--text);
-    }
-
-    .grace-timer {
-      font-family: var(--mono);
-      font-variant-numeric: tabular-nums;
-      color: var(--crit);
-      margin-left: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
 
     .grace-sub {
-      font-size: 0.8rem;
-      color: var(--muted);
+      font-size: 0.76rem;
+      color: var(--text-2);
       margin-top: 2px;
     }
 
-    /* KPI Row */
-    .kpi-grid {
+    /* Target Cards Grid (clean, zero colored side bars) */
+    .target-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 26px;
-    }
-
-    .kpi-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 18px;
-    }
-
-    .kpi-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .kpi-label {
-      font-size: 0.78rem;
-      font-weight: 550;
-      color: var(--muted);
-    }
-
-    .kpi-indicator {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--border-strong);
-    }
-
-    .ind-ok { background: var(--ok); }
-    .ind-amber { background: var(--amber); }
-    .ind-crit { background: var(--accent); }
-    .ind-kev { background: var(--kev); }
-
-    .kpi-val {
-      font-family: var(--mono);
-      font-size: 1.85rem;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      color: var(--text);
-      margin-top: 8px;
-      line-height: 1.15;
-      letter-spacing: -0.02em;
-    }
-
-    .kpi-note {
-      font-size: 0.76rem;
-      color: var(--muted);
-      margin-top: 5px;
-    }
-
-    /* Section heading */
-    .section-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
       gap: 10px;
-      margin: 26px 0 12px;
     }
 
-    .section-title {
-      font-size: 0.92rem;
-      font-weight: 650;
-      color: var(--text);
-      letter-spacing: -0.01em;
-    }
-
-    .section-meta {
-      font-size: 0.76rem;
-      color: var(--muted);
-      font-family: var(--mono);
-    }
-
-    /* Project cards */
-    .project-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 14px;
-    }
-
-    .proj-card {
-      background: var(--surface);
+    .target-card {
+      background: #141616;
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 18px;
+      border-radius: 11px;
+      padding: 14px 15px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      transition: border-color 140ms ease;
+      gap: 10px;
+      transition: background 120ms ease, border-color 120ms ease;
     }
 
-    .proj-card:hover {
+    .target-card:hover {
+      background: #181a1a;
       border-color: var(--border-strong);
     }
 
-    .proj-card.is-maint {
-      border-left: 3px solid var(--amber);
-    }
-
-    .proj-card.is-crit {
-      border-left: 3px solid var(--accent);
-    }
-
-    .proj-top {
+    .target-top {
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
     }
 
-    .proj-name {
-      font-size: 0.95rem;
-      font-weight: 650;
+    .target-name {
+      font-weight: 600;
+      font-size: 0.9rem;
       color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
 
-    .proj-meta {
-      font-size: 0.76rem;
+    .target-meta {
+      font-size: 0.74rem;
       color: var(--muted);
-      margin-top: 2px;
+      margin-top: 3px;
     }
 
-    .proj-badges {
+    .badges {
       display: flex;
       flex-wrap: wrap;
       justify-content: flex-end;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
-    }
-
-    .gauge-track {
-      height: 5px;
-      border-radius: 99px;
-      background: var(--surface-2);
-      overflow: hidden;
-    }
-
-    .gauge-fill {
-      height: 100%;
-      border-radius: 99px;
-      transition: width 260ms ease;
-    }
-
-    .proj-reason {
-      font-size: 0.76rem;
-      color: var(--text-2);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 9px;
-    }
-
-    .proj-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: auto;
-      padding-top: 2px;
-    }
-
-    /* Filter toolbar & table card */
-    .table-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-    }
-
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(23, 29, 42, 0.45);
-    }
-
-    .toolbar input, .toolbar select {
-      font-family: var(--sans);
-      font-size: 0.82rem;
-      color: var(--text);
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 7px 11px;
-      outline: none;
-    }
-
-    .toolbar input { flex: 1 1 240px; }
-    .toolbar input::placeholder { color: var(--muted); }
-    .toolbar input:focus, .toolbar select:focus { border-color: var(--border-strong); }
-
-    .segmented {
-      display: inline-flex;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 2px;
-      gap: 2px;
-    }
-
-    .filter-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      padding: 5px 10px;
-      border-radius: 5px;
-      font-size: 0.78rem;
-      font-weight: 550;
-    }
-
-    .filter-btn:hover:not(:disabled) {
-      background: var(--surface-2);
-      color: var(--text);
-    }
-
-    .filter-btn.active {
-      background: var(--surface-2);
-      color: var(--text);
-      box-shadow: inset 0 0 0 1px var(--border-strong);
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.84rem;
-    }
-
-    thead th {
-      font-size: 0.72rem;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--muted);
-      text-align: left;
-      padding: 11px 16px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(17, 22, 32, 0.6);
-      white-space: nowrap;
-    }
-
-    tbody td {
-      padding: 13px 16px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-      color: var(--text-2);
-    }
-
-    tbody tr:hover {
-      background: var(--surface-hover);
-    }
-
-    tbody tr:last-child td { border-bottom: none; }
-
-    .mono {
-      font-family: var(--mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 0.8rem;
-    }
-
-    .nowrap { white-space: nowrap; }
-
-    a.cve-link {
-      color: var(--text);
-      text-decoration: none;
-      font-family: var(--mono);
-      font-size: 0.8rem;
-      font-weight: 600;
-    }
-
-    a.cve-link:hover {
-      color: var(--crit);
-      text-decoration: underline;
-    }
-
-    .risk-cell {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
     }
 
     .badge {
       display: inline-flex;
       align-items: center;
+      gap: 5px;
       font-family: var(--mono);
-      font-size: 0.7rem;
+      font-size: 0.69rem;
       font-weight: 600;
       padding: 2px 8px;
-      border-radius: 5px;
+      border-radius: 99px;
       white-space: nowrap;
     }
 
-    .b-crit { background: var(--crit-bg); color: var(--crit); border: 1px solid var(--crit-border); }
-    .b-kev { background: var(--kev-bg); color: var(--kev); border: 1px solid var(--kev-border); }
-    .b-high { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
-    .b-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-border); }
-    .b-neutral { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+    .b-crit { background: var(--rose-bg); color: var(--rose); }
+    .b-kev { background: var(--orange-bg); color: var(--orange); }
+    .b-high { background: var(--amber-bg); color: var(--amber); }
+    .b-ok { background: var(--mint-bg); color: var(--mint); }
+    .b-neutral { background: var(--bg-active); color: var(--text-2); }
 
-    .pkg-line {
+    .target-note {
+      font-size: 0.74rem;
+      color: var(--text-2);
+      background: var(--bg-elev);
+      border-radius: 7px;
+      padding: 6px 9px;
+    }
+
+    .target-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: auto;
+    }
+
+    .btn {
+      font-family: var(--sans);
+      font-size: 0.77rem;
+      font-weight: 550;
+      padding: 5px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text-2);
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-active);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-ok {
+      background: var(--mint-bg);
+      border-color: rgba(76, 195, 138, 0.25);
+      color: var(--mint);
+    }
+
+    .btn-ok:hover:not(:disabled) {
+      background: rgba(76, 195, 138, 0.2);
+      border-color: rgba(76, 195, 138, 0.45);
+      color: var(--mint);
+    }
+
+    .btn-rose {
+      background: var(--rose-bg);
+      border-color: rgba(229, 83, 101, 0.28);
+      color: var(--rose);
+    }
+
+    .btn-rose:hover:not(:disabled) {
+      background: rgba(229, 83, 101, 0.22);
+      color: var(--rose);
+    }
+
+    /* Advisory Feed List (clean rounded interactive rows like reference screenshot) */
+    .feed {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .feed-row {
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1.45fr) minmax(0, 1.05fr) auto;
+      align-items: center;
+      gap: 14px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      transition: background 120ms ease;
+    }
+
+    .feed-row:hover {
+      background: var(--bg-hover);
+    }
+
+    .sev-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .av-crit { background: var(--rose-bg); color: var(--rose); }
+    .av-high { background: var(--amber-bg); color: var(--amber); }
+
+    .feed-main {
+      min-width: 0;
+    }
+
+    .feed-title-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    a.cve-link {
+      color: var(--text);
+      text-decoration: none;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    a.cve-link:hover { text-decoration: underline; }
+
+    .feed-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .feed-pkg {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--text-2);
+    }
+
+    .feed-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+      white-space: nowrap;
+    }
+
+    .epss-tag {
+      font-family: var(--mono);
+      font-size: 0.73rem;
+      color: var(--muted);
+      min-width: 64px;
+      text-align: right;
     }
 
     .empty-state {
       text-align: center;
-      padding: 44px 20px;
+      padding: 40px 16px;
       color: var(--muted);
-      font-size: 0.86rem;
+      font-size: 0.84rem;
     }
 
-    .warn-panel {
-      margin-top: 18px;
-      padding: 14px 18px;
-      border-radius: var(--radius);
-      border: 1px solid var(--amber-border);
-      border-left: 3px solid var(--amber);
-      background: var(--surface);
-      font-size: 0.8rem;
+    /* Notices panel (clean neutral surface, zero thick side bar) */
+    .notice-box {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.78rem;
       color: var(--text-2);
     }
 
-    .warn-panel strong {
-      color: var(--amber);
-      font-size: 0.78rem;
-      letter-spacing: 0.02em;
+    .notice-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      color: var(--text);
     }
 
-    .warn-panel ul {
-      margin: 8px 0 0;
+    .notice-box ul {
+      margin: 7px 0 0;
       padding-left: 18px;
       color: var(--muted);
     }
 
     .toast {
       position: fixed;
-      right: 24px;
-      bottom: 24px;
-      max-width: 420px;
-      padding: 11px 16px;
-      border-radius: 8px;
+      right: 20px;
+      bottom: 20px;
+      max-width: 380px;
+      padding: 10px 14px;
+      border-radius: 9px;
       border: 1px solid var(--border-strong);
-      background: var(--surface-2);
+      background: var(--bg-active);
       color: var(--text);
-      font-size: 0.82rem;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      font-size: 0.8rem;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
       display: none;
       z-index: 50;
     }
 
-    @media (max-width: 900px) {
-      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 960px) {
+      .app { grid-template-columns: 1fr; }
+      .workspace-wrap { padding: 0 10px 12px; }
+      .sidebar { padding: 14px 12px 8px; gap: 12px; }
+      .sidebar-foot { display: none; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .feed-row {
+        grid-template-columns: 30px minmax(0, 1fr);
+        align-items: flex-start;
+      }
+      .feed-pkg, .feed-right {
+        grid-column: 2;
+        justify-content: flex-start;
+      }
+      .feed-sub { white-space: normal; }
     }
 
-    @media (max-width: 560px) {
-      .kpi-grid { grid-template-columns: 1fr; }
-      .topbar-inner, .shell { padding-left: 14px; padding-right: 14px; }
+    @media (max-width: 520px) {
+      .metrics { grid-template-columns: 1fr; }
+      .pane-body { padding: 14px; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none">
-            <circle cx="12" cy="12" r="9" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.55" />
-            <circle cx="12" cy="12" r="5" stroke="#64748b" stroke-width="1.3" stroke-opacity="0.4" />
-            <path d="M12 12 L18.5 6.5" stroke="#e11d48" stroke-width="1.8" stroke-linecap="round" />
-            <circle cx="12" cy="12" r="2.1" fill="#e11d48" />
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand-row">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="8.5" stroke="#8b9191" stroke-width="1.6" />
+              <path d="M12 12 L17.8 7" stroke="#e55365" stroke-width="1.9" stroke-linecap="round" />
+              <circle cx="12" cy="12" r="2" fill="#e55365" />
+            </svg>
+          </span>
+          <span>Berth Radar</span>
+        </div>
+        <button id="refresh-btn" type="button" class="icon-btn" title="Refresh telemetry" aria-label="Refresh telemetry">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
           </svg>
-        </div>
-        <div>
-          <div class="brand-name">Berth Radar <span class="brand-tag">Loopback Session</span></div>
-          <div class="brand-sub">Production CVE monitoring &amp; edge maintenance console</div>
-        </div>
+        </button>
       </div>
 
-      <div class="topbar-right">
-        <span id="defcon-pill" class="status-chip"><span class="status-dot"></span>Loading</span>
-        <span id="ttl-pill" class="ttl-chip">Session --:--</span>
-        <button id="refresh-btn" type="button" class="btn-ghost">Refresh</button>
+      <nav class="nav-group" aria-label="Views">
+        <div class="nav-label">Views</div>
+        <button type="button" class="nav-item active" data-sev="all">
+          <span class="nav-left"><span class="dot"></span><span>All Advisories</span></span>
+          <span id="nav-count-all" class="nav-count">0</span>
+        </button>
+        <button type="button" class="nav-item" data-sev="kev">
+          <span class="nav-left"><span class="dot dot-orange"></span><span>CISA KEV</span></span>
+          <span id="nav-count-kev" class="nav-count">0</span>
+        </button>
+        <button type="button" class="nav-item" data-sev="crit">
+          <span class="nav-left"><span class="dot dot-rose"></span><span>Critical &ge;9.0</span></span>
+          <span id="nav-count-crit" class="nav-count">0</span>
+        </button>
+        <button type="button" class="nav-item" data-sev="high">
+          <span class="nav-left"><span class="dot dot-amber"></span><span>High &ge;7.0</span></span>
+          <span id="nav-count-high" class="nav-count">0</span>
+        </button>
+      </nav>
+
+      <nav class="nav-group" aria-label="Projects">
+        <div class="nav-label">
+          <span>Projects</span>
+          <span id="nav-proj-count" class="nav-count">0</span>
+        </div>
+        <div id="sidebar-projects"></div>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="foot-line">
+          <span>Loopback Session</span>
+          <span id="ttl-pill" class="mono">--:--</span>
+        </div>
+        <div class="foot-line">
+          <span>Last Sync</span>
+          <span id="last-sync" class="mono">—</span>
+        </div>
       </div>
+    </aside>
+
+    <div class="workspace-wrap">
+      <main class="workspace">
+        <header class="pane-header">
+          <div class="pill-bar">
+            <div class="pill-title">
+              <span id="status-dot" class="dot dot-mint"></span>
+              <span id="view-title">Advisories</span>
+              <span id="advisory-count" class="count">0</span>
+            </div>
+            <span class="v-divider"></span>
+            <div id="project-pills" class="pill-bar"></div>
+          </div>
+
+          <div class="search-box">
+            <input id="search-input" type="search" placeholder="Search CVE, package, source..." autocomplete="off" />
+          </div>
+        </header>
+
+        <div class="pane-body">
+          <div id="grace-stack" class="grace-stack"></div>
+
+          <section class="metrics" aria-label="Overview metrics">
+            <div class="metric">
+              <div class="metric-top"><span>Highest CVSS</span><span id="ind-max" class="dot dot-mint"></span></div>
+              <div id="kpi-max-cvss" class="metric-val">0.0</div>
+              <div class="metric-sub">Production artifacts</div>
+            </div>
+            <div class="metric">
+              <div class="metric-top"><span>Active Advisories</span><span id="ind-total" class="dot dot-mint"></span></div>
+              <div id="kpi-total" class="metric-val">0</div>
+              <div class="metric-sub">High &amp; critical</div>
+            </div>
+            <div class="metric">
+              <div class="metric-top"><span>CISA KEV</span><span id="ind-kev" class="dot dot-mint"></span></div>
+              <div id="kpi-kev" class="metric-val">0</div>
+              <div class="metric-sub">Known exploited</div>
+            </div>
+            <div class="metric">
+              <div class="metric-top"><span>Maintenance 503</span><span id="ind-maint" class="dot dot-mint"></span></div>
+              <div id="kpi-maint" class="metric-val">0</div>
+              <div class="metric-sub">Edge Caddy shielded</div>
+            </div>
+          </section>
+
+          <section>
+            <div class="group-bar">
+              <div class="group-bar-left">
+                <span>Managed Targets</span>
+                <span id="targets-count" class="count">0</span>
+              </div>
+              <span id="status-label" style="font-size:0.74rem;color:var(--muted);">Loading...</span>
+            </div>
+            <div id="project-grid" class="target-grid" style="margin-top:10px;"></div>
+          </section>
+
+          <section>
+            <div class="group-bar">
+              <div class="group-bar-left">
+                <span>Active Advisories</span>
+                <span id="feed-count" class="count">0</span>
+              </div>
+              <span style="font-size:0.74rem;color:var(--muted);">Sorted by KEV &amp; CVSS</span>
+            </div>
+            <div id="advisory-tbody" class="feed" style="margin-top:8px;">
+              <div class="empty-state">Loading telemetry...</div>
+            </div>
+          </section>
+
+          <div id="warnings-box" class="notice-box" style="display:none;"></div>
+        </div>
+      </main>
     </div>
-  </header>
-
-  <main class="shell">
-    <div id="grace-stack" class="grace-stack"></div>
-
-    <section class="kpi-grid" aria-label="Security overview">
-      <div class="kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-label">Highest CVSS Score</span>
-          <span id="ind-max" class="kpi-indicator"></span>
-        </div>
-        <div id="kpi-max-cvss" class="kpi-val">0.0</div>
-        <div class="kpi-note">Across production services</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-label">Active Advisories</span>
-          <span id="ind-total" class="kpi-indicator"></span>
-        </div>
-        <div id="kpi-total" class="kpi-val">0</div>
-        <div class="kpi-note">High &amp; critical (prod only)</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-label">CISA KEV Exploited</span>
-          <span id="ind-kev" class="kpi-indicator"></span>
-        </div>
-        <div id="kpi-kev" class="kpi-val">0</div>
-        <div class="kpi-note">Known exploited in the wild</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-label">Maintenance Mode (503)</span>
-          <span id="ind-maint" class="kpi-indicator"></span>
-        </div>
-        <div id="kpi-maint" class="kpi-val">0</div>
-        <div class="kpi-note">Edge Caddy shielded targets</div>
-      </div>
-    </section>
-
-    <div class="section-head">
-      <h2 class="section-title">Managed Projects</h2>
-      <span id="last-sync" class="section-meta"></span>
-    </div>
-    <section id="project-grid" class="project-grid"></section>
-
-    <div class="section-head">
-      <h2 class="section-title">Active Advisories</h2>
-      <span id="advisory-count" class="section-meta"></span>
-    </div>
-
-    <section class="table-card">
-      <div class="toolbar">
-        <select id="project-filter" aria-label="Filter by project">
-          <option value="all">All projects</option>
-        </select>
-        <div class="segmented" role="group" aria-label="Severity filter">
-          <button type="button" class="filter-btn active" data-sev="all">All</button>
-          <button type="button" class="filter-btn" data-sev="kev">KEV Only</button>
-          <button type="button" class="filter-btn" data-sev="crit">Critical &ge;9.0</button>
-          <button type="button" class="filter-btn" data-sev="high">High &ge;7.0</button>
-        </div>
-        <input id="search-input" type="search" placeholder="Filter by CVE, GHSA, package, or source..." autocomplete="off" />
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Project</th>
-              <th>Advisory</th>
-              <th>Severity</th>
-              <th>EPSS</th>
-              <th>Package &amp; Fix</th>
-              <th>Source</th>
-              <th>Summary</th>
-            </tr>
-          </thead>
-          <tbody id="advisory-tbody">
-            <tr><td colspan="7" class="empty-state">Loading telemetry...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <div id="warnings-box" class="warn-panel" style="display:none;"></div>
-  </main>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -780,11 +880,11 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4200);
+      toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4000);
     }
 
     function fmtRel(iso) {
-      if (!iso) return 'Never scanned';
+      if (!iso) return 'never';
       const d = new Date(iso);
       if (isNaN(d.getTime())) return iso;
       const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
@@ -803,11 +903,19 @@
       return m + ':' + s;
     }
 
+    function dotClassForReport(r) {
+      if (r.maintenanceActive) return 'dot-amber';
+      if (r.hasKev) return 'dot-orange';
+      if ((r.maxScore || 0) >= 9.0) return 'dot-rose';
+      if ((r.maxScore || 0) >= 7.0) return 'dot-amber';
+      return 'dot-mint';
+    }
+
     async function apiFetch(url, opts = {}) {
       const headers = Object.assign({ 'X-Radar-Action': '1' }, opts.headers || {});
       const resp = await fetch(url, Object.assign({}, opts, { headers, credentials: 'same-origin' }));
       if (resp.status === 401) {
-        throw new Error('Session expired or unauthorized — reopen with `berth-deploy radar ui`');
+        throw new Error('Session expired — reopen with `berth-deploy radar ui`');
       }
       const text = await resp.text();
       let data = null;
@@ -823,25 +931,10 @@
         const data = await apiFetch('/api/radar/status');
         state.reports = Array.isArray(data.reports) ? data.reports : [];
         state.expiresAt = data.expiresAt || null;
-        document.getElementById('last-sync').textContent = 'Updated ' + new Date().toLocaleTimeString();
-        syncProjectDropdown();
+        document.getElementById('last-sync').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         renderAll();
       } catch (err) {
         showToast(err.message);
-      }
-    }
-
-    function syncProjectDropdown() {
-      const sel = document.getElementById('project-filter');
-      const prev = state.projectFilter;
-      const names = state.reports.map(r => r.project).sort();
-      sel.innerHTML = '<option value="all">All projects (' + names.length + ')</option>' +
-        names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
-      if (names.includes(prev)) {
-        sel.value = prev;
-      } else {
-        state.projectFilter = 'all';
-        sel.value = 'all';
       }
     }
 
@@ -850,6 +943,8 @@
       let maxScore = 0;
       let totalAdv = 0;
       let totalKev = 0;
+      let totalCrit = 0;
+      let totalHigh = 0;
       let maintCount = 0;
       const warnings = [];
 
@@ -858,6 +953,8 @@
         const list = Array.isArray(r.advisories) ? r.advisories : [];
         totalAdv += list.length;
         totalKev += list.filter(a => a.kev).length;
+        totalCrit += list.filter(a => a.score >= 9.0).length;
+        totalHigh += list.filter(a => a.score >= 7.0).length;
         if (r.maintenanceActive) maintCount += 1;
         for (const w of (r.scannerWarnings || [])) {
           warnings.push('[' + r.project + '] ' + w);
@@ -868,36 +965,45 @@
       }
 
       if (state.expiresAt) {
-        document.getElementById('ttl-pill').textContent = 'Session ' + fmtCountdown(state.expiresAt);
+        document.getElementById('ttl-pill').textContent = fmtCountdown(state.expiresAt);
       }
 
-      const pill = document.getElementById('defcon-pill');
+      document.getElementById('nav-count-all').textContent = String(totalAdv);
+      document.getElementById('nav-count-kev').textContent = String(totalKev);
+      document.getElementById('nav-count-crit').textContent = String(totalCrit);
+      document.getElementById('nav-count-high').textContent = String(totalHigh);
+      document.getElementById('nav-proj-count').textContent = String(reports.length);
+      document.getElementById('targets-count').textContent = String(reports.length);
+
+      const sDot = document.getElementById('status-dot');
+      const sLabel = document.getElementById('status-label');
       if (totalKev > 0) {
-        pill.className = 'status-chip is-crit';
-        pill.innerHTML = '<span class="status-dot"></span>Action Required · KEV Active';
+        sDot.className = 'dot dot-rose';
+        sLabel.textContent = 'KEV advisory requires review';
       } else if (maxScore >= 9.0) {
-        pill.className = 'status-chip is-crit';
-        pill.innerHTML = '<span class="status-dot"></span>Critical Advisory (' + maxScore.toFixed(1) + ')';
+        sDot.className = 'dot dot-rose';
+        sLabel.textContent = 'Critical advisory detected';
       } else if (maxScore >= 7.0) {
-        pill.className = 'status-chip is-amber';
-        pill.innerHTML = '<span class="status-dot"></span>High Advisory (' + maxScore.toFixed(1) + ')';
+        sDot.className = 'dot dot-amber';
+        sLabel.textContent = 'High severity advisory detected';
       } else {
-        pill.className = 'status-chip is-ok';
-        pill.innerHTML = '<span class="status-dot"></span>All Clear';
+        sDot.className = 'dot dot-mint';
+        sLabel.textContent = 'All production targets clear';
       }
 
       document.getElementById('kpi-max-cvss').textContent = maxScore.toFixed(1);
-      document.getElementById('ind-max').className = 'kpi-indicator ' + (maxScore >= 9.0 ? 'ind-crit' : maxScore >= 7.0 ? 'ind-amber' : 'ind-ok');
+      document.getElementById('ind-max').className = 'dot ' + (maxScore >= 9.0 ? 'dot-rose' : maxScore >= 7.0 ? 'dot-amber' : 'dot-mint');
 
       document.getElementById('kpi-total').textContent = String(totalAdv);
-      document.getElementById('ind-total').className = 'kpi-indicator ' + (totalAdv > 0 ? 'ind-amber' : 'ind-ok');
+      document.getElementById('ind-total').className = 'dot ' + (totalAdv > 0 ? 'dot-amber' : 'dot-mint');
 
       document.getElementById('kpi-kev').textContent = String(totalKev);
-      document.getElementById('ind-kev').className = 'kpi-indicator ' + (totalKev > 0 ? 'ind-kev' : 'ind-ok');
+      document.getElementById('ind-kev').className = 'dot ' + (totalKev > 0 ? 'dot-orange' : 'dot-mint');
 
       document.getElementById('kpi-maint').textContent = String(maintCount);
-      document.getElementById('ind-maint').className = 'kpi-indicator ' + (maintCount > 0 ? 'ind-amber' : 'ind-ok');
+      document.getElementById('ind-maint').className = 'dot ' + (maintCount > 0 ? 'dot-amber' : 'dot-mint');
 
+      renderNavProjects();
       renderGraceBanners();
       renderProjects();
       renderAdvisories();
@@ -905,11 +1011,35 @@
       const warnBox = document.getElementById('warnings-box');
       if (warnings.length > 0) {
         warnBox.style.display = 'block';
-        warnBox.innerHTML = '<strong>Scanner Notices &amp; Expired Ignores (' + warnings.length + ')</strong><ul>' +
+        warnBox.innerHTML = '<div class="notice-head"><span class="dot dot-amber"></span><span>Scanner Notices &amp; Expired Ignores (' + warnings.length + ')</span></div><ul>' +
           warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>';
       } else {
         warnBox.style.display = 'none';
       }
+    }
+
+    function renderNavProjects() {
+      const side = document.getElementById('sidebar-projects');
+      const pills = document.getElementById('project-pills');
+      const sorted = [...state.reports].sort((a, b) => a.project.localeCompare(b.project));
+
+      side.innerHTML = sorted.map(r => {
+        const active = state.projectFilter === r.project ? ' active' : '';
+        const count = r.maintenanceActive ? '503' : String((r.advisories || []).length);
+        return '<button type="button" class="nav-item' + active + '" data-proj="' + esc(r.project) + '">' +
+          '<span class="nav-left"><span class="dot ' + dotClassForReport(r) + '"></span><span class="truncate">' + esc(r.project) + '</span></span>' +
+          '<span class="nav-count">' + esc(count) + '</span>' +
+        '</button>';
+      }).join('');
+
+      const allCls = state.projectFilter === 'all' ? 'chip-btn active' : 'chip-btn';
+      pills.innerHTML = '<button type="button" class="' + allCls + '" data-proj="all">All Projects</button>' +
+        sorted.map(r => {
+          const cls = state.projectFilter === r.project ? 'chip-btn active' : 'chip-btn';
+          return '<button type="button" class="' + cls + '" data-proj="' + esc(r.project) + '">' +
+            '<span class="dot ' + dotClassForReport(r) + '"></span><span>' + esc(r.project) + '</span>' +
+          '</button>';
+        }).join('');
     }
 
     function renderGraceBanners() {
@@ -922,26 +1052,27 @@
       box.innerHTML = active.map(r => {
         return '<div class="grace-banner">' +
           '<div>' +
-            '<div class="grace-title">Scheduled KEV Auto-Maintenance · ' + esc(r.project) +
-              '<span class="grace-timer" data-countdown="' + esc(r.maintenanceGraceUntil) + '">' + fmtCountdown(r.maintenanceGraceUntil) + '</span></div>' +
-            '<div class="grace-sub">Edge Caddy will switch to HTTP 503 maintenance mode when the grace timer completes.</div>' +
+            '<div class="grace-title"><span class="dot dot-rose"></span><span>KEV Auto-Maintenance Scheduled · ' + esc(r.project) + '</span><span class="mono" style="color:var(--rose);" data-countdown="' + esc(r.maintenanceGraceUntil) + '">' + fmtCountdown(r.maintenanceGraceUntil) + '</span></div>' +
+            '<div class="grace-sub">Edge Caddy will switch to HTTP 503 maintenance when the grace window completes.</div>' +
           '</div>' +
-          '<button type="button" class="btn-danger" data-cancel-grace="' + esc(r.project) + '">Cancel Countdown</button>' +
+          '<button type="button" class="btn btn-rose" data-cancel-grace="' + esc(r.project) + '">Cancel Countdown</button>' +
         '</div>';
       }).join('');
     }
 
     function renderProjects() {
       const grid = document.getElementById('project-grid');
-      if (state.reports.length === 0) {
-        grid.innerHTML = '<div class="kpi-card"><div class="empty-state">No projects registered in berth-deploy daemon yet.</div></div>';
+      const list = state.projectFilter === 'all'
+        ? state.reports
+        : state.reports.filter(r => r.project === state.projectFilter);
+
+      if (list.length === 0) {
+        grid.innerHTML = '<div class="empty-state">No projects registered in berth-deploy daemon yet.</div>';
         return;
       }
-      grid.innerHTML = state.reports.map(r => {
+
+      grid.innerHTML = list.map(r => {
         const score = Number(r.maxScore || 0);
-        const pct = Math.min(100, Math.round(score * 10));
-        const fillColor = r.hasKev ? 'var(--accent)' : score >= 9.0 ? 'var(--accent)' : score >= 7.0 ? 'var(--amber)' : 'var(--ok)';
-        const cardCls = r.maintenanceActive ? 'proj-card is-maint' : (r.hasKev || score >= 9.0) ? 'proj-card is-crit' : 'proj-card';
         const advLen = (r.advisories || []).length;
         const badges = [];
         if (r.maintenanceActive) badges.push('<span class="badge b-high">503 Maint</span>');
@@ -951,21 +1082,20 @@
         else badges.push('<span class="badge b-ok">' + score.toFixed(1) + '</span>');
 
         const maintBtn = r.maintenanceActive
-          ? '<button type="button" class="btn-ok" data-maint-off="' + esc(r.project) + '">Restore Live</button>'
-          : '<button type="button" class="btn-ghost" data-maint-on="' + esc(r.project) + '">Maintenance 503</button>';
+          ? '<button type="button" class="btn btn-ok" data-maint-off="' + esc(r.project) + '">Restore Live</button>'
+          : '<button type="button" class="btn" data-maint-on="' + esc(r.project) + '">Maintenance 503</button>';
 
-        return '<article class="' + cardCls + '">' +
-          '<div class="proj-top">' +
+        return '<article class="target-card">' +
+          '<div class="target-top">' +
             '<div>' +
-              '<div class="proj-name">' + esc(r.project) + '</div>' +
-              '<div class="proj-meta">' + advLen + ' advisory(s) · ' + (r.ignoredCount || 0) + ' ignored · ' + esc(fmtRel(r.checkedAt)) + '</div>' +
+              '<div class="target-name"><span class="dot ' + dotClassForReport(r) + '"></span><span>' + esc(r.project) + '</span></div>' +
+              '<div class="target-meta">' + advLen + ' advisory(s) · ' + (r.ignoredCount || 0) + ' ignored · ' + esc(fmtRel(r.checkedAt)) + '</div>' +
             '</div>' +
-            '<div class="proj-badges">' + badges.join('') + '</div>' +
+            '<div class="badges">' + badges.join('') + '</div>' +
           '</div>' +
-          '<div class="gauge-track"><div class="gauge-fill" style="width:' + pct + '%;background:' + fillColor + ';"></div></div>' +
-          (r.maintenanceReason ? '<div class="proj-reason">Maintenance note: ' + esc(r.maintenanceReason) + '</div>' : '') +
-          '<div class="proj-actions">' +
-            '<button type="button" data-scan="' + esc(r.project) + '">Scan Now</button>' +
+          (r.maintenanceReason ? '<div class="target-note">' + esc(r.maintenanceReason) + '</div>' : '') +
+          '<div class="target-actions">' +
+            '<button type="button" class="btn" data-scan="' + esc(r.project) + '">Scan Now</button>' +
             maintBtn +
           '</div>' +
         '</article>';
@@ -991,29 +1121,44 @@
       }
 
       rows.sort((x, y) => (Number(y.a.kev) - Number(x.a.kev)) || (y.a.score - x.a.score) || x.a.id.localeCompare(y.a.id));
-      document.getElementById('advisory-count').textContent = rows.length + ' shown';
 
-      const tbody = document.getElementById('advisory-tbody');
+      const labels = { all: 'Advisories', kev: 'CISA KEV', crit: 'Critical', high: 'High' };
+      document.getElementById('view-title').textContent = labels[state.sevFilter] || 'Advisories';
+      document.getElementById('advisory-count').textContent = String(rows.length);
+      document.getElementById('feed-count').textContent = String(rows.length);
+
+      const container = document.getElementById('advisory-tbody');
       if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No matching active advisories.</td></tr>';
+        container.innerHTML = '<div class="empty-state">No matching active advisories.</div>';
         return;
       }
 
-      tbody.innerHTML = rows.map(({ project, a }) => {
+      container.innerHTML = rows.map(({ project, a }) => {
         const osv = 'https://osv.dev/vulnerability/' + encodeURIComponent(a.id);
-        const scoreCls = a.score >= 9.0 ? 'b-crit' : 'b-high';
+        const avCls = a.score >= 9.0 ? 'av-crit' : 'av-high';
         const kevHtml = a.kev ? '<span class="badge b-kev">KEV</span>' : '';
-        const epss = a.epss != null ? (a.epss * 100).toFixed(1) + '%' : '—';
+        const epss = a.epss != null ? 'EPSS ' + (a.epss * 100).toFixed(1) + '%' : '';
         const fix = a.fixedIn ? '<span class="badge b-ok">&rarr; ' + esc(a.fixedIn) + '</span>' : '';
-        return '<tr>' +
-          '<td class="mono nowrap">' + esc(project) + '</td>' +
-          '<td class="nowrap"><a class="cve-link" href="' + osv + '" target="_blank" rel="noopener noreferrer">' + esc(a.id) + '</a></td>' +
-          '<td><div class="risk-cell"><span class="badge ' + scoreCls + '">' + Number(a.score).toFixed(1) + ' ' + esc(a.severity) + '</span>' + kevHtml + '</div></td>' +
-          '<td class="mono nowrap">' + esc(epss) + '</td>' +
-          '<td class="mono"><div class="pkg-line"><span>' + esc(a.package) + '@' + esc(a.version) + '</span>' + fix + '</div></td>' +
-          '<td class="nowrap"><span class="badge b-neutral">' + esc(a.source) + '</span></td>' +
-          '<td>' + esc(a.title || '—') + '</td>' +
-        '</tr>';
+
+        return '<div class="feed-row" data-advisory-row="1">' +
+          '<div class="sev-avatar ' + avCls + '">' + Number(a.score).toFixed(1) + '</div>' +
+          '<div class="feed-main">' +
+            '<div class="feed-title-line">' +
+              '<a class="cve-link" href="' + osv + '" target="_blank" rel="noopener noreferrer">' + esc(a.id) + '</a>' +
+              kevHtml +
+              '<span class="badge b-neutral">' + esc(project) + '</span>' +
+            '</div>' +
+            '<div class="feed-sub">' + esc(a.title || 'Production vulnerability advisory') + '</div>' +
+          '</div>' +
+          '<div class="feed-pkg">' +
+            '<span>' + esc(a.package) + '@' + esc(a.version) + '</span>' +
+            fix +
+          '</div>' +
+          '<div class="feed-right">' +
+            '<span class="badge b-neutral">' + esc(a.source) + '</span>' +
+            '<span class="epss-tag">' + esc(epss) + '</span>' +
+          '</div>' +
+        '</div>';
       }).join('');
     }
 
@@ -1029,7 +1174,17 @@
 
       if (btn.dataset.sev) {
         state.sevFilter = btn.dataset.sev;
-        document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('button[data-sev]').forEach(b => b.classList.toggle('active', b.dataset.sev === state.sevFilter));
+        renderAdvisories();
+        return;
+      }
+
+      if (btn.dataset.proj) {
+        state.projectFilter = (state.projectFilter === btn.dataset.proj && btn.dataset.proj !== 'all')
+          ? 'all'
+          : btn.dataset.proj;
+        renderNavProjects();
+        renderProjects();
         renderAdvisories();
         return;
       }
@@ -1105,11 +1260,6 @@
       }
     });
 
-    document.getElementById('project-filter').addEventListener('change', (e) => {
-      state.projectFilter = e.target.value;
-      renderAdvisories();
-    });
-
     document.getElementById('search-input').addEventListener('input', (e) => {
       state.search = e.target.value;
       renderAdvisories();
@@ -1117,7 +1267,7 @@
 
     setInterval(() => {
       if (state.expiresAt) {
-        document.getElementById('ttl-pill').textContent = 'Session ' + fmtCountdown(state.expiresAt);
+        document.getElementById('ttl-pill').textContent = fmtCountdown(state.expiresAt);
       }
       document.querySelectorAll('[data-countdown]').forEach(el => {
         el.textContent = fmtCountdown(el.dataset.countdown);
