@@ -6,12 +6,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
-pub const CYBER_RED: Color = Color::Rgb(255, 42, 85);
-pub const CYBER_RED_DIM: Color = Color::Rgb(160, 24, 48);
-pub const CYBER_KEV: Color = Color::Rgb(255, 94, 58);
-pub const CYBER_AMBER: Color = Color::Rgb(245, 166, 35);
-pub const CYBER_CLEAR: Color = Color::Rgb(45, 212, 160);
-pub const CYBER_ROW_BG: Color = Color::Rgb(64, 12, 24);
+pub const CYBER_RED: Color = Color::Rgb(225, 29, 72);
+pub const CYBER_RED_DIM: Color = Color::DarkGray;
+pub const CYBER_KEV: Color = Color::Rgb(251, 146, 60);
+pub const CYBER_AMBER: Color = Color::Rgb(251, 191, 36);
+pub const CYBER_CLEAR: Color = Color::Rgb(52, 211, 153);
+pub const CYBER_ROW_BG: Color = Color::Rgb(30, 36, 48);
 
 pub fn render_radar_tab(
     frame: &mut Frame,
@@ -186,9 +186,9 @@ pub fn render_radar_tab(
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(CYBER_RED))
+                .border_style(Style::default().fg(Color::DarkGray))
                 .title(Span::styled(
-                    " BERTH // RADAR TELEMETRY ",
+                    " Berth Radar ",
                     Style::default().fg(CYBER_RED).add_modifier(Modifier::BOLD),
                 )),
         )
@@ -228,7 +228,7 @@ pub fn render_radar_tab(
                     .map(|e| format!("{:.1}%", e * 100.0))
                     .unwrap_or_else(|| "—".into());
                 Row::new(vec![
-                    Cell::from(a.id.clone()).style(Style::default().fg(CYBER_RED)),
+                    Cell::from(a.id.clone()).style(Style::default().fg(Color::White)),
                     Cell::from(format!("{:.1}", a.score)).style(score_style),
                     Cell::from(if a.kev { "KEV" } else { "-" }).style(if a.kev {
                         Style::default().fg(CYBER_KEV).add_modifier(Modifier::BOLD)
@@ -266,15 +266,21 @@ pub fn render_radar_tab(
             "SOURCE",
             "TITLE",
         ])
-        .style(Style::default().fg(CYBER_RED).add_modifier(Modifier::BOLD)),
+        .style(
+            Style::default()
+                .fg(Color::Gray)
+                .add_modifier(Modifier::BOLD),
+        ),
     )
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(CYBER_RED_DIM))
+            .border_style(Style::default().fg(Color::DarkGray))
             .title(Span::styled(
                 format!(" Active Production Advisories ({}) ", advisories.len()),
-                Style::default().fg(CYBER_RED),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
             )),
     )
     .row_highlight_style(

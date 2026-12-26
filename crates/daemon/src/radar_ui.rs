@@ -554,8 +554,8 @@ mod tests {
         assert!(set_cookie.contains("HttpOnly"));
         assert!(set_cookie.contains("SameSite=Strict"));
         let html = html_resp.text().await.unwrap();
-        assert!(html.contains("BERTH <span>//</span> RADAR"));
-        assert!(html.contains("#ff2a55"));
+        assert!(html.contains("Berth Radar"));
+        assert!(html.contains("#e11d48"));
 
         // 3. Bearer auth on status API -> 200 JSON
         let api_resp = client
