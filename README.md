@@ -49,6 +49,7 @@ berth-deploy offsite-test [project]
 berth-deploy recover --passphrase <pass> [--project <name>]
 berth-deploy cert <project> <dir>
 berth-deploy pgweb <project> [--ttl-minutes 60] [--stop]
+berth-deploy radar scan [path] [--no-image] [--lockfile FILE] [--image REF] [--json]
 berth-deploy radar check <project> [--no-push]
 berth-deploy radar status [project] [--json]
 berth-deploy radar maintenance <project> <on|off> [--reason "..."]

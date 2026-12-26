@@ -196,7 +196,28 @@ enum Commands {
 
 #[derive(Subcommand, Debug)]
 enum RadarCommand {
-    /// Run a production-only Trivy + CISA KEV + EPSS scan now for a project.
+    /// Run a standalone local scan on a repository (no daemon required; great for agents & CI).
+    Scan {
+        /// Repository directory to scan (default: current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Explicit Docker image reference(s) to scan with `trivy image` (repeatable).
+        #[arg(long = "image")]
+        images: Vec<String>,
+        /// Production lockfile path relative to repo root (auto-detected if omitted).
+        #[arg(long)]
+        lockfile: Option<String>,
+        /// Skip Docker image scanning (scan production lockfile only).
+        #[arg(long)]
+        no_image: bool,
+        /// Override Trivy binary path (default: `trivy`).
+        #[arg(long, env = "TRIVY_BIN")]
+        trivy_bin: Option<String>,
+        /// Output structured RadarReport JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a production-only Trivy + CISA KEV + EPSS scan now for a project (via daemon).
     Check {
         project: String,
         /// Skip pushing banner webhook to the target webapp.
@@ -343,6 +364,41 @@ async fn main() -> Result<()> {
                         serde_json::to_value(RadarIgnoreFile::json_schema())?,
                     )?;
                 }
+            }
+            return Ok(());
+        }
+        Some(Commands::Radar {
+            action:
+                RadarCommand::Scan {
+                    path,
+                    images,
+                    lockfile,
+                    no_image,
+                    trivy_bin,
+                    json,
+                },
+        }) => {
+            let cfg = load_server_config(cli.config.as_deref()).unwrap_or_default();
+            let bin = trivy_bin.as_deref().unwrap_or(&cfg.trivy_bin);
+            let cache_dir = std::env::var_os("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+                .unwrap_or_else(std::env::temp_dir)
+                .join("berth-deploy-tools")
+                .join("radar");
+            let report = berth_daemon::radar::scan_local_repo(
+                path,
+                bin,
+                &cache_dir,
+                images,
+                lockfile.as_deref(),
+                *no_image,
+            )
+            .await?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_radar_report(&report);
             }
             return Ok(());
         }
@@ -849,6 +905,7 @@ async fn main() -> Result<()> {
             );
         }
         Commands::Radar { action } => match action {
+            RadarCommand::Scan { .. } => unreachable!(),
             RadarCommand::Check { project, no_push } => {
                 run_and_stream_job(
                     &mut client,
@@ -872,39 +929,8 @@ async fn main() -> Result<()> {
                 if reports.is_empty() {
                     println!("No projects registered.");
                 } else {
-                    for r in reports {
-                        println!(
-                            "Project: {}  max_cvss={:.1}  kev={}  advisories={}  ignored={}  maint_503={}  checked={}",
-                            r.project,
-                            r.max_score,
-                            if r.has_kev { "YES" } else { "no" },
-                            r.advisories.len(),
-                            r.ignored_count,
-                            if r.maintenance_active { "ON" } else { "off" },
-                            r.checked_at.format("%Y-%m-%d %H:%M UTC")
-                        );
-                        if let Some(until) = r.maintenance_grace_until {
-                            println!(
-                                "  ! KEV auto-maintenance countdown active until {} (cancel: berth-deploy radar cancel-maintenance {})",
-                                until.format("%Y-%m-%d %H:%M UTC"),
-                                r.project
-                            );
-                        }
-                        for a in &r.advisories {
-                            let kev = if a.kev { " [KEV]" } else { "" };
-                            let fix = a
-                                .fixed_in
-                                .as_deref()
-                                .map(|f| format!(" -> {}", f))
-                                .unwrap_or_default();
-                            println!(
-                                "  {:<19} {:>4.1}{}  {}@{}{}  ({})",
-                                a.id, a.score, kev, a.package, a.version, fix, a.source
-                            );
-                        }
-                        for w in &r.scanner_warnings {
-                            println!("  WARN: {}", w);
-                        }
+                    for r in &reports {
+                        print_radar_report(r);
                     }
                 }
             }
@@ -1023,5 +1049,40 @@ fn parse_cli_value(raw: &str) -> Value {
         Value::Number(n.into())
     } else {
         Value::String(raw.to_string())
+    }
+}
+
+fn print_radar_report(r: &berth_core::radar::RadarReport) {
+    println!(
+        "Project: {}  max_cvss={:.1}  kev={}  advisories={}  ignored={}  maint_503={}  checked={}",
+        r.project,
+        r.max_score,
+        if r.has_kev { "YES" } else { "no" },
+        r.advisories.len(),
+        r.ignored_count,
+        if r.maintenance_active { "ON" } else { "off" },
+        r.checked_at.format("%Y-%m-%d %H:%M UTC")
+    );
+    if let Some(until) = r.maintenance_grace_until {
+        println!(
+            "  ! KEV auto-maintenance countdown active until {} (cancel: berth-deploy radar cancel-maintenance {})",
+            until.format("%Y-%m-%d %H:%M UTC"),
+            r.project
+        );
+    }
+    for a in &r.advisories {
+        let kev = if a.kev { " [KEV]" } else { "" };
+        let fix = a
+            .fixed_in
+            .as_deref()
+            .map(|f| format!(" -> {}", f))
+            .unwrap_or_default();
+        println!(
+            "  {:<19} {:>4.1}{}  {}@{}{}  ({})",
+            a.id, a.score, kev, a.package, a.version, fix, a.source
+        );
+    }
+    for w in &r.scanner_warnings {
+        println!("  WARN: {}", w);
     }
 }

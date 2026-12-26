@@ -24,7 +24,7 @@ use crate::monitor::{resolve_notifications, send_notification};
 use crate::server::DaemonState;
 
 const KEV_FEED_URL: &str =
-    "https://www.cisa.gov/sites/default/files/feeds/known_vulnerabilities.json";
+    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 const EPSS_API_URL: &str = "https://api.first.org/data/v1/epss";
 const KEV_CACHE_TTL_SECS: u64 = 24 * 3600;
 
@@ -146,6 +146,225 @@ pub fn should_block_deploy(report: &RadarReport, thresholds: &RadarThresholds) -
                 "Radar blocked rollout: max CVSS {:.1} >= blockDeploy threshold {:.1}. Pass --skip-radar to override.",
                 report.max_score, limit
             ));
+        }
+    }
+    None
+}
+
+/// Standalone local repository scan (no daemon required). Ideal for local agents & CI.
+/// Auto-detects a production lockfile if neither `--lockfile` nor `deploy.jsonc` specifies one,
+/// always excludes `devDependencies`, enriches with CISA KEV + FIRST EPSS, and applies `radar-ignore.jsonc`.
+pub async fn scan_local_repo(
+    repo_path: &Path,
+    trivy_bin: &str,
+    cache_dir: &Path,
+    explicit_images: &[String],
+    explicit_lockfile: Option<&str>,
+    skip_images: bool,
+) -> Result<RadarReport> {
+    let manifest_opt = berth_core::validate_repository(repo_path)
+        .ok()
+        .map(|(m, _)| m);
+    let project_name = manifest_opt
+        .as_ref()
+        .map(|m| m.project.name.clone())
+        .or_else(|| {
+            repo_path
+                .canonicalize()
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        })
+        .unwrap_or_else(|| "local".into());
+
+    let radar_cfg = manifest_opt
+        .as_ref()
+        .and_then(|m| m.radar.as_config().cloned())
+        .unwrap_or_default();
+
+    let mut warnings = Vec::new();
+    let mut raw_advisories = Vec::new();
+
+    // 1. Docker image scan(s) unless --no-image
+    if !skip_images {
+        if !explicit_images.is_empty() {
+            for img in explicit_images {
+                match run_trivy_image(trivy_bin, img).await {
+                    Ok(stdout) => match parse_trivy_json(&stdout, &format!("image:{}", img)) {
+                        Ok(mut found) => raw_advisories.append(&mut found),
+                        Err(e) => warnings.push(format!(
+                            "failed to parse Trivy output for image '{}': {}",
+                            img, e
+                        )),
+                    },
+                    Err(e) => {
+                        warnings.push(format!("trivy image scan for '{}' skipped: {}", img, e))
+                    }
+                }
+            }
+        } else if let Some(manifest) = &manifest_opt {
+            let services: Vec<String> = if radar_cfg.scan.images.is_empty() {
+                vec![manifest.deploy.rollout_service.clone()]
+            } else {
+                radar_cfg.scan.images.clone()
+            };
+            for svc in &services {
+                if let Some(image_ref) =
+                    resolve_service_image_ref(repo_path, manifest, None, svc).await
+                {
+                    match run_trivy_image(trivy_bin, &image_ref).await {
+                        Ok(stdout) => match parse_trivy_json(&stdout, &format!("image:{}", svc)) {
+                            Ok(mut found) => raw_advisories.append(&mut found),
+                            Err(e) => warnings.push(format!(
+                                "failed to parse Trivy output for image '{}': {}",
+                                svc, e
+                            )),
+                        },
+                        Err(e) => {
+                            warnings.push(format!("trivy image scan for '{}' skipped: {}", svc, e))
+                        }
+                    }
+                } else {
+                    warnings.push(format!(
+                        "no local Docker image resolved for service '{}' (pass --no-image or --image <ref>)",
+                        svc
+                    ));
+                }
+            }
+        }
+    }
+
+    // 2. Production-only lockfile scan (never devDependencies)
+    let lockfile_rel = explicit_lockfile
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            radar_cfg
+                .scan
+                .prod_lockfile
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .or_else(|| detect_default_lockfile(repo_path));
+
+    if let Some(rel) = lockfile_rel {
+        let lock_path = if Path::new(&rel).is_absolute() {
+            std::path::PathBuf::from(&rel)
+        } else {
+            repo_path.join(&rel)
+        };
+        if lock_path.is_file() {
+            match run_trivy_fs_prod(trivy_bin, &lock_path).await {
+                Ok(stdout) => match parse_trivy_json(&stdout, &format!("lockfile:{}", rel)) {
+                    Ok(mut found) => raw_advisories.append(&mut found),
+                    Err(e) => warnings.push(format!(
+                        "failed to parse Trivy lockfile output for '{}': {}",
+                        rel, e
+                    )),
+                },
+                Err(e) => {
+                    warnings.push(format!("trivy lockfile scan for '{}' skipped: {}", rel, e))
+                }
+            }
+        } else {
+            warnings.push(format!("lockfile not found: {}", rel));
+        }
+    } else if skip_images && explicit_images.is_empty() {
+        warnings.push("no production lockfile detected at repository root".into());
+    }
+
+    // 3. CISA KEV enrichment (24h cache, fail-open)
+    let kev_set = match load_kev_catalog(cache_dir).await {
+        Ok(set) => set,
+        Err(e) => {
+            warnings.push(format!(
+                "CISA KEV enrichment unavailable (fail-open): {}",
+                e
+            ));
+            HashSet::new()
+        }
+    };
+    for adv in &mut raw_advisories {
+        if kev_set.contains(&adv.id.to_ascii_uppercase()) {
+            adv.kev = true;
+        }
+    }
+
+    let mut deduped = merge_and_dedupe_advisories(raw_advisories);
+
+    // 4. Optional FIRST EPSS enrichment (fail-open)
+    let cve_ids: Vec<String> = deduped
+        .iter()
+        .map(|a| a.id.to_ascii_uppercase())
+        .filter(|id| id.starts_with("CVE-"))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if !cve_ids.is_empty() {
+        match fetch_epss_scores(&cve_ids).await {
+            Ok(scores) => {
+                for adv in &mut deduped {
+                    if let Some(s) = scores.get(&adv.id.to_ascii_uppercase()) {
+                        adv.epss = Some(*s);
+                    }
+                }
+            }
+            Err(e) => warnings.push(format!(
+                "FIRST EPSS enrichment unavailable (fail-open): {}",
+                e
+            )),
+        }
+    }
+
+    // 5. Apply deploy/radar-ignore.jsonc (with mandatory expiry checks)
+    let (ignore_entries, ignore_warnings) = load_ignore_entries(repo_path, &radar_cfg);
+    warnings.extend(ignore_warnings);
+    let today = Utc::now().date_naive();
+    let (active_advisories, ignored_count, expired_ignores) =
+        apply_ignores(deduped, &ignore_entries, today);
+    if !expired_ignores.is_empty() {
+        warnings.push(format!(
+            "{} ignore entry(s) in radar-ignore have expired and no longer suppress alerts",
+            expired_ignores.len()
+        ));
+    }
+
+    let max_score = active_advisories
+        .iter()
+        .map(|a| a.score)
+        .fold(0.0f32, f32::max);
+    let has_kev = active_advisories.iter().any(|a| a.kev);
+
+    Ok(RadarReport {
+        project: project_name,
+        checked_at: Utc::now(),
+        max_score,
+        has_kev,
+        maintenance_active: false,
+        maintenance_reason: None,
+        maintenance_grace_until: None,
+        scanner_warnings: warnings,
+        advisories: active_advisories,
+        ignored_count,
+        expired_ignores,
+    })
+}
+
+pub fn detect_default_lockfile(repo_path: &Path) -> Option<String> {
+    const CANDIDATES: &[&str] = &[
+        "pnpm-lock.yaml",
+        "package-lock.json",
+        "yarn.lock",
+        "Cargo.lock",
+        "go.sum",
+        "uv.lock",
+        "poetry.lock",
+    ];
+    for name in CANDIDATES {
+        if repo_path.join(name).is_file() {
+            return Some((*name).to_string());
         }
     }
     None
@@ -1288,5 +1507,36 @@ mod tests {
         r.has_kev = true;
         r.advisories[0].kev = true;
         assert!(should_block_deploy(&r, &t).is_some());
+    }
+
+    #[tokio::test]
+    async fn local_scan_detects_lockfile_and_fails_open_without_trivy() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detect_default_lockfile(tmp.path()).as_deref(),
+            Some("pnpm-lock.yaml")
+        );
+
+        let cache_dir = tmp.path().join("cache");
+        let report = scan_local_repo(
+            tmp.path(),
+            "nonexistent-trivy-binary-for-test",
+            &cache_dir,
+            &[],
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.max_score, 0.0);
+        assert!(report
+            .scanner_warnings
+            .iter()
+            .any(|w| w.contains("trivy lockfile scan for 'pnpm-lock.yaml' skipped")));
     }
 }
