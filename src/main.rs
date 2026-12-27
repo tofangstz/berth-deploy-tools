@@ -1,3 +1,5 @@
+mod cli_ops;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,7 @@ const DEFAULT_SERVER_CONFIG: &str = "/etc/berth-deploy-tools/server.jsonc";
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "berth-deploy",
+    name = "berth",
     version,
     about = "Multi-project Docker Compose deployment daemon, Ratatui TUI, and CLI"
 )]
@@ -29,6 +31,22 @@ struct Cli {
     /// Path to server.jsonc (used by `daemon` and default socket resolution).
     #[arg(long, global = true, env = "BERTH_SERVER_CONFIG")]
     config: Option<PathBuf>,
+
+    /// Check GitHub Releases and self-update the `berth` / `berth-deploy` binary.
+    #[arg(long, conflicts_with_all = ["doctor", "uninstall"])]
+    update: bool,
+
+    /// Run local diagnostics (version, PATH, config, daemon, Docker, Git, Trivy).
+    #[arg(long, conflicts_with_all = ["update", "uninstall"])]
+    doctor: bool,
+
+    /// Cleanly uninstall the `berth` / `berth-deploy` binary and symlinks (preserves config & data).
+    #[arg(long, conflicts_with_all = ["update", "doctor"])]
+    uninstall: bool,
+
+    /// Skip confirmation prompt when used with `--uninstall`.
+    #[arg(long, short = 'y', requires = "uninstall")]
+    yes: bool,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -190,7 +208,13 @@ enum Commands {
     },
     /// Reload the shared edge Caddy container.
     ReloadCaddy,
-    /// Check GitHub Releases and self-update the `berth-deploy` binary.
+    /// Run local diagnostics (same as `berth --doctor`; supports `--json`).
+    Doctor {
+        /// Output raw JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check GitHub Releases and self-update the `berth` / `berth-deploy` binary (same as `berth --update`).
     SelfUpdate,
 }
 
@@ -294,6 +318,24 @@ fn resolve_socket(cli: &Cli) -> Result<PathBuf> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+
+    if (cli.update || cli.doctor || cli.uninstall) && cli.command.is_some() {
+        bail!("--update, --doctor, and --uninstall cannot be combined with a subcommand");
+    }
+
+    if cli.update {
+        berth_daemon::self_update::perform_self_update_standalone(|line| println!("{}", line))
+            .await?;
+        return Ok(());
+    }
+
+    if cli.doctor {
+        return cli_ops::run_doctor(cli.config.as_deref(), cli.socket.as_deref(), false).await;
+    }
+
+    if cli.uninstall {
+        return cli_ops::run_uninstall(cli.yes);
+    }
 
     match &cli.command {
         Some(Commands::Daemon) => {
@@ -400,6 +442,14 @@ async fn main() -> Result<()> {
             } else {
                 print_radar_report(&report);
             }
+            return Ok(());
+        }
+        Some(Commands::Doctor { json }) => {
+            return cli_ops::run_doctor(cli.config.as_deref(), cli.socket.as_deref(), *json).await;
+        }
+        Some(Commands::SelfUpdate) => {
+            berth_daemon::self_update::perform_self_update_standalone(|line| println!("{}", line))
+                .await?;
             return Ok(());
         }
         None => {
@@ -984,7 +1034,7 @@ async fn main() -> Result<()> {
                         "  Auto-closes at:              {}",
                         info.expires_at.format("%Y-%m-%d %H:%M UTC")
                     );
-                    println!("  Stop early:                  berth-deploy radar ui --stop");
+                    println!("  Stop early:                  berth radar ui --stop");
                 }
             }
         },
@@ -995,10 +1045,11 @@ async fn main() -> Result<()> {
             };
             println!("{}", message);
         }
-        Commands::SelfUpdate => {
-            run_and_stream_job(&mut client, RpcRequest::StartSelfUpdate).await?;
-        }
-        Commands::Daemon | Commands::Validate { .. } | Commands::Schema { .. } => unreachable!(),
+        Commands::Daemon
+        | Commands::Validate { .. }
+        | Commands::Schema { .. }
+        | Commands::Doctor { .. }
+        | Commands::SelfUpdate => unreachable!(),
     }
 
     Ok(())
@@ -1065,7 +1116,7 @@ fn print_radar_report(r: &berth_core::radar::RadarReport) {
     );
     if let Some(until) = r.maintenance_grace_until {
         println!(
-            "  ! KEV auto-maintenance countdown active until {} (cancel: berth-deploy radar cancel-maintenance {})",
+            "  ! KEV auto-maintenance countdown active until {} (cancel: berth radar cancel-maintenance {})",
             until.format("%Y-%m-%d %H:%M UTC"),
             r.project
         );
@@ -1084,5 +1135,44 @@ fn print_radar_report(r: &berth_core::radar::RadarReport) {
     }
     for w in &r.scanner_warnings {
         println!("  WARN: {}", w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cli_top_level_flags() {
+        let cli = Cli::try_parse_from(["berth", "--update"]).unwrap();
+        assert!(cli.update);
+        assert!(!cli.doctor);
+        assert!(!cli.uninstall);
+        assert!(cli.command.is_none());
+
+        let cli = Cli::try_parse_from(["berth", "--doctor"]).unwrap();
+        assert!(cli.doctor);
+        assert!(!cli.update);
+
+        let cli = Cli::try_parse_from(["berth", "doctor", "--json"]).unwrap();
+        assert!(!cli.doctor);
+        assert!(matches!(cli.command, Some(Commands::Doctor { json: true })));
+
+        let cli = Cli::try_parse_from(["berth", "--uninstall", "--yes"]).unwrap();
+        assert!(cli.uninstall);
+        assert!(cli.yes);
+
+        // Project `update` subcommand remains distinct from `--update`.
+        let cli = Cli::try_parse_from(["berth", "update", "myapp"]).unwrap();
+        assert!(!cli.update);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Update { ref project, .. }) if project == "myapp"
+        ));
+
+        // Mutually exclusive top-level flags must fail parsing.
+        assert!(Cli::try_parse_from(["berth", "--update", "--doctor"]).is_err());
+        assert!(Cli::try_parse_from(["berth", "--update", "--uninstall"]).is_err());
+        assert!(Cli::try_parse_from(["berth", "--yes"]).is_err());
     }
 }

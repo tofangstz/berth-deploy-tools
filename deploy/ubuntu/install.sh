@@ -14,7 +14,8 @@ fi
 REPO="tofangstz/berth-deploy-tools"
 BIN_SRC="${1:-}"
 INSTALL_BIN="/usr/local/bin/berth-deploy"
-SYMLINK_BIN="/usr/local/bin/bdt"
+SYMLINK_BIN="/usr/local/bin/berth"
+LEGACY_SYMLINK_BIN="/usr/local/bin/bdt"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -31,7 +32,7 @@ if ! id -u berth >/dev/null 2>&1; then
 fi
 usermod -aG docker berth
 
-# Add the invoking sudo user to `berth` so they can run `berth-deploy` without sudo.
+# Add the invoking sudo user to `berth` so they can run `berth` without sudo.
 if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
   usermod -aG berth "${SUDO_USER}"
   echo "Added user '${SUDO_USER}' to group 'berth' (re-login or run 'newgrp berth' for socket access)."
@@ -54,6 +55,12 @@ else
   mv "${INSTALL_BIN}.tmp" "${INSTALL_BIN}"
 fi
 ln -sf "${INSTALL_BIN}" "${SYMLINK_BIN}"
+# Clean up legacy `bdt` symlink only if it points to our installed binary.
+if [[ -L "${LEGACY_SYMLINK_BIN}" ]]; then
+  if [[ "$(readlink -f "${LEGACY_SYMLINK_BIN}" 2>/dev/null || true)" == "${INSTALL_BIN}" ]]; then
+    rm -f "${LEGACY_SYMLINK_BIN}"
+  fi
+fi
 
 # 3. Create directories & default config
 install -d -o berth -g berth -m 0750 /etc/berth-deploy-tools /var/lib/berth-deploy-tools /srv/berth
@@ -89,5 +96,7 @@ systemctl enable --now berth-deploy-tools.service
 echo ""
 echo "berth-deploy-tools installed and running!"
 echo "  Check daemon: systemctl status berth-deploy-tools"
-echo "  Launch TUI:   berth-deploy   (or: bdt)"
+echo "  Launch TUI:   berth   (or: berth-deploy)"
+echo "  Diagnostics:  berth --doctor"
+echo "  Self-update:  sudo berth --update"
 echo "  Config file:  /etc/berth-deploy-tools/server.jsonc"

@@ -2,7 +2,7 @@
 
 Multi-project Docker Compose deployment daemon, Ratatui TUI, and scriptable CLI for Ubuntu servers.
 
-Replaces per-repo deploy scripts, `tmux`, `crontab`, and `nano` with a single Rust binary (`berth-deploy` / `bdt`):
+Replaces per-repo deploy scripts, `tmux`, `crontab`, and `nano` with a single Rust binary registered as `berth` (with `berth-deploy` alias):
 
 - **Ubuntu `systemd` daemon** (`User=berth`, `SupplementaryGroups=docker`) over `/run/berth-deploy-tools/daemon.sock` — deploys survive SSH disconnects and live logs auto-reattach.
 - **Ratatui TUI** — project switcher sidebar, live color-coded dashboard, smooth scrollable log viewer (mouse wheel, `PgUp`/`PgDn`, `j`/`k`, follow-tail `G`, `/` search, `w` wrap, `y` OSC 52 clipboard copy, `m` mouse-capture toggle), schema-aware `.env` editor (grouped, secret masking, `g` random secret regen, enum cycler, `p` bulk paste, diff preview), cyber-red `[6] Radar` CVE HUD, and onboarding wizard.
@@ -26,40 +26,42 @@ Or install from GitHub Releases:
 curl -fsSL https://raw.githubusercontent.com/tofangstz/berth-deploy-tools/main/deploy/ubuntu/install.sh | sudo bash
 ```
 
-Then run `berth-deploy` (or `bdt`) to launch the TUI!
+Then run `berth` (or `berth-deploy`) to launch the TUI!
 
 ## CLI Commands
 
 ```bash
-berth-deploy                          # Launch Ratatui TUI
-berth-deploy validate [path]          # Offline check of deploy.jsonc + deploy/steps/*.jsonc
-berth-deploy schema all --out-dir DIR # Export JSON Schemas from Rust types
-berth-deploy status [project] [--json] # Show server & project status (deployed SHA, commits behind)
-berth-deploy plan <project> [--to <sha>] [--json] # Preview commits, .env changes, migrations & steps
-berth-deploy history <project>        # Show deployed SHA history and rollbacks
-berth-deploy add <git-url> [--deploy-key]
-berth-deploy env-set <project> KEY=VAL ...
-berth-deploy update <project> [--to <sha>] [--force-rebuild] [--skip-radar]
-berth-deploy apply <project>
-berth-deploy rollback <project> [--tag <sha>]
-berth-deploy backup <project> [--volumes] [--offsite]
-berth-deploy verify <project> [backup-file]
-berth-deploy restore <project> <backup-file>
-berth-deploy offsite-test [project]
-berth-deploy recover --passphrase <pass> [--project <name>]
-berth-deploy cert <project> <dir>
-berth-deploy pgweb <project> [--ttl-minutes 60] [--stop]
-berth-deploy radar scan [path] [--no-image] [--lockfile FILE] [--image REF] [--json]
-berth-deploy radar check <project> [--no-push]
-berth-deploy radar status [project] [--json]
-berth-deploy radar maintenance <project> <on|off> [--reason "..."]
-berth-deploy radar cancel-maintenance <project>
-berth-deploy radar ui [--ttl-minutes 60] [--stop]
-berth-deploy steps <project> [--list]
-berth-deploy task <project> [task] [--arg k=v] [--flag name]
-berth-deploy logs [project] [--job <id>]
-berth-deploy reload-caddy
-berth-deploy self-update
+berth                                 # Launch Ratatui TUI (alias: berth-deploy)
+berth --update                        # Self-update binary from GitHub Releases (alias: berth self-update)
+berth --doctor                        # Run local diagnostics (or: berth doctor --json)
+berth --uninstall [--yes]             # Remove installed binary, symlinks, and systemd unit (keeps data)
+berth validate [path]                 # Offline check of deploy.jsonc + deploy/steps/*.jsonc
+berth schema all --out-dir DIR        # Export JSON Schemas from Rust types
+berth status [project] [--json]       # Show server & project status (deployed SHA, commits behind)
+berth plan <project> [--to <sha>] [--json] # Preview commits, .env changes, migrations & steps
+berth history <project>               # Show deployed SHA history and rollbacks
+berth add <git-url> [--deploy-key]
+berth env-set <project> KEY=VAL ...
+berth update <project> [--to <sha>] [--force-rebuild] [--skip-radar]
+berth apply <project>
+berth rollback <project> [--tag <sha>]
+berth backup <project> [--volumes] [--offsite]
+berth verify <project> [backup-file]
+berth restore <project> <backup-file>
+berth offsite-test [project]
+berth recover --passphrase <pass> [--project <name>]
+berth cert <project> <dir>
+berth pgweb <project> [--ttl-minutes 60] [--stop]
+berth radar scan [path] [--no-image] [--lockfile FILE] [--image REF] [--json]
+berth radar check <project> [--no-push]
+berth radar status [project] [--json]
+berth radar maintenance <project> <on|off> [--reason "..."]
+berth radar cancel-maintenance <project>
+berth radar ui [--ttl-minutes 60] [--stop]
+berth steps <project> [--list]
+berth task <project> [task] [--arg k=v] [--flag name]
+berth logs [project] [--job <id>]
+berth reload-caddy
 ```
 
 ## TUI Keybindings
@@ -80,7 +82,7 @@ Enable the local `pre-commit` (`cargo fmt --check`) and `pre-push` (`cargo clipp
 git config core.hooksPath .githooks
 ```
 
-Publish a release binary manually (for `install.sh` / `berth-deploy self-update`):
+Publish a release binary manually (for `install.sh` / `berth --update`):
 
 ```bash
 cargo build --release --bin berth-deploy
