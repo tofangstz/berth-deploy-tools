@@ -14,6 +14,7 @@ use berth_core::rpc::*;
 use berth_core::server_config::ServerConfig;
 use berth_core::step::StepFile;
 use chrono::Utc;
+use futures_util::future::join_all;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
@@ -454,8 +455,6 @@ impl DaemonState {
         let manifest_opt = berth_core::validate_repository(&repo_path)
             .ok()
             .map(|(m, _)| m);
-        let current_sha = git::current_short_sha(&repo_path).await.ok();
-        let dirty_git = git::is_dirty(&repo_path).await.unwrap_or(false);
         let (running_job_id, running_action) = match self.get_active_job(&row.name) {
             Some((id, act)) => (Some(id), Some(act)),
             None => (None, None),
@@ -463,27 +462,50 @@ impl DaemonState {
 
         let mut env_apply_needed = false;
         let mut env_errors = 0usize;
-        let mut services = Vec::new();
-        let mut health_checks = Vec::new();
-        let mut pending_steps = 0usize;
-
-        if let Some(manifest) = &manifest_opt {
+        let env_and_ov = manifest_opt.as_ref().map(|manifest| {
             let env = load_project_env(&repo_path);
             env_errors = validate_env(&env, manifest).len();
             let fp = stack_fingerprint(&env, manifest);
             env_apply_needed = row.applied_env_fingerprint.as_deref() != Some(fp.as_str());
-
             let ov = ensure_edge_override(&self.config, manifest).ok().flatten();
-            services = service_statuses(&repo_path, manifest, ov.as_deref()).await;
-            if !services.is_empty() {
-                health_checks = run_health_checks(manifest, &env).await;
+            (manifest, env, ov)
+        });
+
+        let sha_fut = async { git::current_short_sha(&repo_path).await.ok() };
+        let dirty_fut = async { git::is_dirty(&repo_path).await.unwrap_or(false) };
+        let behind_fut =
+            git::local_behind_count(&repo_path, row.deployed_sha.as_deref(), &row.branch);
+        let svc_and_health_fut = async {
+            if let Some((manifest, env, ov)) = env_and_ov.as_ref() {
+                let services = service_statuses(&repo_path, manifest, ov.as_deref()).await;
+                let health_checks = if !services.is_empty() {
+                    run_health_checks(manifest, env).await
+                } else {
+                    Vec::new()
+                };
+                (services, health_checks)
+            } else {
+                (Vec::new(), Vec::new())
             }
-            if let Ok(steps) =
-                list_steps_status(&self.db, &repo_path, manifest, ov.as_deref()).await
-            {
-                pending_steps = steps.iter().filter(|s| s.applied_at.is_none()).count();
+        };
+        let steps_fut = async {
+            if let Some((manifest, _, ov)) = env_and_ov.as_ref() {
+                if let Ok(steps) =
+                    list_steps_status(&self.db, &repo_path, manifest, ov.as_deref()).await
+                {
+                    return steps.iter().filter(|s| s.applied_at.is_none()).count();
+                }
             }
-        }
+            0usize
+        };
+
+        let (current_sha, dirty_git, incoming_commits, (services, health_checks), pending_steps) = tokio::join!(
+            sha_fut,
+            dirty_fut,
+            behind_fut,
+            svc_and_health_fut,
+            steps_fut
+        );
 
         let cert_days_remaining =
             installed_cert_days_remaining(&self.config.caddy_dir(), &row.name);
@@ -491,9 +513,6 @@ impl DaemonState {
             .deployed_sha
             .as_deref()
             .map(|s| s.chars().take(7).collect());
-        let incoming_commits =
-            git::local_behind_count(&repo_path, row.deployed_sha.as_deref(), &row.branch).await;
-
         let radar_report = self.db.get_radar_report(&row.name).ok().flatten();
 
         ProjectSummary {
@@ -539,21 +558,22 @@ impl DaemonState {
             RpcRequest::ServerStatus => {
                 let projects = self.db.list_projects()?;
                 let running = self.active_jobs.lock().unwrap().len();
+                let (edge_caddy_running, disk_used_percent) = tokio::join!(
+                    is_edge_caddy_running(&self.config),
+                    disk_used_percent(&self.config.data_dir)
+                );
                 Ok(RpcResponse::ServerStatus(ServerStatusInfo {
                     version: env!("CARGO_PKG_VERSION").into(),
-                    edge_caddy_running: is_edge_caddy_running(&self.config).await,
+                    edge_caddy_running,
                     edge_network: self.config.edge_network.clone(),
-                    disk_used_percent: disk_used_percent(&self.config.data_dir).await,
+                    disk_used_percent,
                     project_count: projects.len(),
                     running_jobs: running,
                 }))
             }
             RpcRequest::ListProjects => {
                 let rows = self.db.list_projects()?;
-                let mut out = Vec::with_capacity(rows.len());
-                for r in &rows {
-                    out.push(self.build_project_summary(r).await);
-                }
+                let out = join_all(rows.iter().map(|r| self.build_project_summary(r))).await;
                 Ok(RpcResponse::Projects(out))
             }
             RpcRequest::GetProject { project } => {

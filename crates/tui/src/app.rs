@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use berth_core::radar::{RadarReport, RadarUiSessionInfo};
@@ -23,6 +23,7 @@ use ratatui::widgets::{
     Tabs, Wrap,
 };
 use ratatui::{Frame, Terminal};
+use tokio::sync::mpsc;
 
 use crate::env_editor::{centered_rect, EnvEditorState, EnvModal};
 use crate::log_view::LogViewerState;
@@ -161,6 +162,60 @@ impl AppState {
             .map(|p| p.name.clone())
     }
 
+    fn has_active_kev_countdown(&self) -> bool {
+        if self.tab != MainTab::Radar {
+            return false;
+        }
+        let Some(proj) = self.current_project_name() else {
+            return false;
+        };
+        self.radar_reports
+            .iter()
+            .find(|r| r.project == proj)
+            .is_some_and(|r| r.maintenance_grace_until.is_some() && !r.maintenance_active)
+    }
+
+    fn radar_tab_line(&self) -> Line<'static> {
+        let has_kev = self.projects.iter().any(|p| p.radar_has_kev)
+            || self.radar_reports.iter().any(|r| r.has_kev);
+        let max_score = self
+            .projects
+            .iter()
+            .filter_map(|p| p.radar_max_score)
+            .chain(self.radar_reports.iter().map(|r| r.max_score))
+            .fold(0.0_f32, f32::max);
+
+        if has_kev {
+            Line::from(vec![
+                Span::raw(" 6:Radar "),
+                Span::styled(
+                    "KEV ",
+                    Style::default().fg(CYBER_KEV).add_modifier(Modifier::BOLD),
+                ),
+            ])
+        } else if max_score >= 9.0 {
+            Line::from(vec![
+                Span::raw(" 6:Radar "),
+                Span::styled(
+                    "! ",
+                    Style::default().fg(CYBER_RED).add_modifier(Modifier::BOLD),
+                ),
+            ])
+        } else if max_score >= 7.0 {
+            Line::from(vec![
+                Span::raw(" 6:Radar "),
+                Span::styled(
+                    "! ",
+                    Style::default()
+                        .fg(CYBER_AMBER)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ])
+        } else {
+            Line::from(" 6:Radar ")
+        }
+    }
+
     pub fn render(&mut self, frame: &mut Frame) {
         let size = frame.area();
         let root = Layout::default()
@@ -193,18 +248,14 @@ impl AppState {
             Line::from(" 3:.env "),
             Line::from(" 4:Jobs "),
             Line::from(" 5:Backups & Ops "),
-            Line::from(Span::styled(" 6:Radar ", Style::default().fg(CYBER_RED))),
+            self.radar_tab_line(),
         ];
         let tabs = Tabs::new(tab_titles)
             .block(Block::default().borders(Borders::ALL).title(" View "))
             .select(self.tab.index())
             .highlight_style(
                 Style::default()
-                    .fg(if self.tab == MainTab::Radar {
-                        CYBER_RED
-                    } else {
-                        Color::Cyan
-                    })
+                    .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             );
         frame.render_widget(tabs, right[0]);
@@ -1058,11 +1109,510 @@ impl AppState {
     }
 }
 
+enum RefreshCmd {
+    Light,
+    Full {
+        project: Option<String>,
+        include_env: bool,
+        select_project: Option<String>,
+        notify_toast: bool,
+    },
+    ProjectOnly {
+        project: String,
+        include_env: bool,
+    },
+}
+
+struct ProjectSnapshot {
+    project: String,
+    detail: Option<ProjectDetail>,
+    env: Option<EnvSnapshot>,
+    jobs: Option<Vec<JobRecord>>,
+    backups: Option<Vec<BackupEntry>>,
+    rollback_tags: Option<Vec<RollbackTagInfo>>,
+    tasks: Option<Vec<TaskSummary>>,
+    steps: Option<Vec<StepStatusEntry>>,
+}
+
+enum BgUpdate {
+    Light {
+        server_status: Option<ServerStatusInfo>,
+        projects: Option<Vec<ProjectSummary>>,
+        radar_reports: Option<Vec<RadarReport>>,
+        radar_ui: Option<Option<RadarUiSessionInfo>>,
+    },
+    Full {
+        server_status: Option<ServerStatusInfo>,
+        projects: Option<Vec<ProjectSummary>>,
+        radar_reports: Option<Vec<RadarReport>>,
+        radar_ui: Option<Option<RadarUiSessionInfo>>,
+        project_data: Option<ProjectSnapshot>,
+        select_project: Option<String>,
+        notify_toast: bool,
+    },
+    Project {
+        project_data: ProjectSnapshot,
+        radar_reports: Option<Vec<RadarReport>>,
+        radar_ui: Option<Option<RadarUiSessionInfo>>,
+    },
+}
+
+fn merge_refresh_cmd(current: RefreshCmd, next: RefreshCmd) -> RefreshCmd {
+    match (current, next) {
+        (
+            RefreshCmd::Full {
+                select_project: s1,
+                notify_toast: n1,
+                ..
+            },
+            RefreshCmd::Full {
+                project,
+                include_env,
+                select_project: s2,
+                notify_toast: n2,
+            },
+        ) => RefreshCmd::Full {
+            project,
+            include_env,
+            select_project: s2.or(s1),
+            notify_toast: n1 || n2,
+        },
+        (
+            RefreshCmd::Full {
+                project: p1,
+                include_env: e1,
+                select_project,
+                notify_toast,
+            },
+            RefreshCmd::ProjectOnly {
+                project: p2,
+                include_env: e2,
+            },
+        ) => RefreshCmd::Full {
+            project: Some(p2).or(p1),
+            include_env: e1 || e2,
+            select_project,
+            notify_toast,
+        },
+        (full @ RefreshCmd::Full { .. }, RefreshCmd::Light) => full,
+        (
+            RefreshCmd::Light,
+            RefreshCmd::ProjectOnly {
+                project,
+                include_env,
+            },
+        )
+        | (
+            RefreshCmd::ProjectOnly {
+                project,
+                include_env,
+            },
+            RefreshCmd::Light,
+        ) => RefreshCmd::Full {
+            project: Some(project),
+            include_env,
+            select_project: None,
+            notify_toast: false,
+        },
+        (_, latest) => latest,
+    }
+}
+
+async fn fetch_project_snapshot(
+    rpc: &mut DaemonClient,
+    project: String,
+    include_env: bool,
+) -> ProjectSnapshot {
+    let detail = match rpc
+        .call(RpcRequest::GetProject {
+            project: project.clone(),
+        })
+        .await
+    {
+        Ok(RpcResponse::ProjectDetail(d)) => Some(*d),
+        _ => None,
+    };
+    let env = if include_env {
+        match rpc
+            .call(RpcRequest::GetEnv {
+                project: project.clone(),
+            })
+            .await
+        {
+            Ok(RpcResponse::EnvSnapshot(snap)) => Some(snap),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let jobs = match rpc
+        .call(RpcRequest::ListJobs {
+            project: Some(project.clone()),
+            limit: 50,
+        })
+        .await
+    {
+        Ok(RpcResponse::Jobs(jobs)) => Some(jobs),
+        _ => None,
+    };
+    let backups = match rpc
+        .call(RpcRequest::ListBackups {
+            project: project.clone(),
+        })
+        .await
+    {
+        Ok(RpcResponse::Backups(bkps)) => Some(bkps),
+        _ => None,
+    };
+    let rollback_tags = match rpc
+        .call(RpcRequest::ListRollbackTags {
+            project: project.clone(),
+        })
+        .await
+    {
+        Ok(RpcResponse::RollbackTags(tags)) => Some(tags),
+        _ => None,
+    };
+    let tasks = match rpc
+        .call(RpcRequest::ListTasks {
+            project: project.clone(),
+        })
+        .await
+    {
+        Ok(RpcResponse::Tasks(tasks)) => Some(tasks),
+        _ => None,
+    };
+    let steps = match rpc
+        .call(RpcRequest::ListSteps {
+            project: project.clone(),
+        })
+        .await
+    {
+        Ok(RpcResponse::Steps(steps)) => Some(steps),
+        _ => None,
+    };
+
+    ProjectSnapshot {
+        project,
+        detail,
+        env,
+        jobs,
+        backups,
+        rollback_tags,
+        tasks,
+        steps,
+    }
+}
+
+fn spawn_refresh_worker(
+    socket_path: PathBuf,
+    mut cmd_rx: mpsc::UnboundedReceiver<RefreshCmd>,
+    update_tx: mpsc::UnboundedSender<BgUpdate>,
+) {
+    tokio::spawn(async move {
+        let mut bg_rpc: Option<DaemonClient> = DaemonClient::connect(&socket_path).await.ok();
+
+        while let Some(mut cmd) = cmd_rx.recv().await {
+            while let Ok(next) = cmd_rx.try_recv() {
+                cmd = merge_refresh_cmd(cmd, next);
+            }
+
+            if bg_rpc.is_none() {
+                bg_rpc = DaemonClient::connect(&socket_path).await.ok();
+            }
+            let Some(rpc) = bg_rpc.as_mut() else {
+                continue;
+            };
+
+            let mut any_err = false;
+            let update = match cmd {
+                RefreshCmd::Light => {
+                    let server_status = match rpc.call(RpcRequest::ServerStatus).await {
+                        Ok(RpcResponse::ServerStatus(st)) => Some(st),
+                        Err(_) => {
+                            any_err = true;
+                            None
+                        }
+                        _ => None,
+                    };
+                    let projects = match rpc.call(RpcRequest::ListProjects).await {
+                        Ok(RpcResponse::Projects(p)) => Some(p),
+                        Err(_) => {
+                            any_err = true;
+                            None
+                        }
+                        _ => None,
+                    };
+                    let radar_reports =
+                        match rpc.call(RpcRequest::GetRadarStatus { project: None }).await {
+                            Ok(RpcResponse::RadarStatus(r)) => Some(r),
+                            _ => None,
+                        };
+                    let radar_ui = match rpc.call(RpcRequest::GetRadarUiStatus).await {
+                        Ok(RpcResponse::RadarUiStatus(ui)) => Some(ui),
+                        _ => None,
+                    };
+                    BgUpdate::Light {
+                        server_status,
+                        projects,
+                        radar_reports,
+                        radar_ui,
+                    }
+                }
+                RefreshCmd::Full {
+                    project,
+                    include_env,
+                    select_project,
+                    notify_toast,
+                } => {
+                    let server_status = match rpc.call(RpcRequest::ServerStatus).await {
+                        Ok(RpcResponse::ServerStatus(st)) => Some(st),
+                        Err(_) => {
+                            any_err = true;
+                            None
+                        }
+                        _ => None,
+                    };
+                    let projects = match rpc.call(RpcRequest::ListProjects).await {
+                        Ok(RpcResponse::Projects(p)) => Some(p),
+                        Err(_) => {
+                            any_err = true;
+                            None
+                        }
+                        _ => None,
+                    };
+                    let target_project = select_project.clone().or(project).or_else(|| {
+                        projects
+                            .as_ref()
+                            .and_then(|list| list.first().map(|p| p.name.clone()))
+                    });
+                    let project_data = match target_project {
+                        Some(proj) => Some(fetch_project_snapshot(rpc, proj, include_env).await),
+                        None => None,
+                    };
+                    let radar_reports =
+                        match rpc.call(RpcRequest::GetRadarStatus { project: None }).await {
+                            Ok(RpcResponse::RadarStatus(r)) => Some(r),
+                            _ => None,
+                        };
+                    let radar_ui = match rpc.call(RpcRequest::GetRadarUiStatus).await {
+                        Ok(RpcResponse::RadarUiStatus(ui)) => Some(ui),
+                        _ => None,
+                    };
+                    BgUpdate::Full {
+                        server_status,
+                        projects,
+                        radar_reports,
+                        radar_ui,
+                        project_data,
+                        select_project,
+                        notify_toast,
+                    }
+                }
+                RefreshCmd::ProjectOnly {
+                    project,
+                    include_env,
+                } => {
+                    let project_data = fetch_project_snapshot(rpc, project, include_env).await;
+                    let radar_reports =
+                        match rpc.call(RpcRequest::GetRadarStatus { project: None }).await {
+                            Ok(RpcResponse::RadarStatus(r)) => Some(r),
+                            _ => None,
+                        };
+                    let radar_ui = match rpc.call(RpcRequest::GetRadarUiStatus).await {
+                        Ok(RpcResponse::RadarUiStatus(ui)) => Some(ui),
+                        _ => None,
+                    };
+                    BgUpdate::Project {
+                        project_data,
+                        radar_reports,
+                        radar_ui,
+                    }
+                }
+            };
+
+            if any_err {
+                bg_rpc = None;
+            }
+            if update_tx.send(update).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn merge_radar_ui(existing: &mut Option<RadarUiSessionInfo>, incoming: Option<RadarUiSessionInfo>) {
+    match (&existing, incoming) {
+        (Some(prev), Some(mut next))
+            if prev.port == next.port && prev.expires_at == next.expires_at =>
+        {
+            if next.launch_url.is_none() {
+                next.launch_url = prev.launch_url.clone();
+            }
+            *existing = Some(next);
+        }
+        (_, next) => {
+            *existing = next;
+        }
+    }
+}
+
+fn apply_project_snapshot(app: &mut AppState, snap: ProjectSnapshot) {
+    if app.current_project_name().as_deref() != Some(snap.project.as_str()) {
+        return;
+    }
+    if let Some(d) = snap.detail {
+        app.detail = Some(d);
+    }
+    if !app.env_editor.dirty {
+        if let Some(env) = snap.env {
+            app.env_editor.load(env);
+        }
+    }
+    if let Some(jobs) = snap.jobs {
+        app.jobs = jobs;
+        app.selected_job = app.selected_job.min(app.jobs.len().saturating_sub(1));
+    }
+    if let Some(bkps) = snap.backups {
+        app.backups = bkps;
+        app.selected_backup = app.selected_backup.min(app.backups.len().saturating_sub(1));
+    }
+    if let Some(tags) = snap.rollback_tags {
+        app.rollback_tags = tags;
+    }
+    if let Some(tasks) = snap.tasks {
+        app.tasks = tasks;
+    }
+    if let Some(steps) = snap.steps {
+        app.steps = steps;
+    }
+}
+
+fn apply_bg_update(app: &mut AppState, update: BgUpdate) {
+    match update {
+        BgUpdate::Light {
+            server_status,
+            projects,
+            radar_reports,
+            radar_ui,
+        } => {
+            if let Some(st) = server_status {
+                app.server_status = Some(st);
+            }
+            if let Some(projs) = projects {
+                app.projects = projs;
+                if app.selected_project >= app.projects.len() {
+                    app.selected_project = app.projects.len().saturating_sub(1);
+                }
+            }
+            if let Some(reports) = radar_reports {
+                app.radar_reports = reports;
+            }
+            if let Some(ui) = radar_ui {
+                merge_radar_ui(&mut app.radar_ui, ui);
+            }
+        }
+        BgUpdate::Full {
+            server_status,
+            projects,
+            radar_reports,
+            radar_ui,
+            project_data,
+            select_project,
+            notify_toast,
+        } => {
+            if let Some(st) = server_status {
+                app.server_status = Some(st);
+            }
+            if let Some(projs) = projects {
+                app.projects = projs;
+                if let Some(target_name) = select_project {
+                    if let Some(idx) = app.projects.iter().position(|p| p.name == target_name) {
+                        app.selected_project = idx;
+                    }
+                }
+                if app.selected_project >= app.projects.len() {
+                    app.selected_project = app.projects.len().saturating_sub(1);
+                }
+            }
+            if app.projects.is_empty() {
+                app.detail = None;
+                app.jobs.clear();
+                app.backups.clear();
+            } else if let Some(snap) = project_data {
+                apply_project_snapshot(app, snap);
+            }
+            if let Some(reports) = radar_reports {
+                app.radar_reports = reports;
+            }
+            if let Some(ui) = radar_ui {
+                merge_radar_ui(&mut app.radar_ui, ui);
+            }
+            if notify_toast {
+                app.toast = "Refreshed status.".into();
+            }
+        }
+        BgUpdate::Project {
+            project_data,
+            radar_reports,
+            radar_ui,
+        } => {
+            apply_project_snapshot(app, project_data);
+            if let Some(reports) = radar_reports {
+                app.radar_reports = reports;
+            }
+            if let Some(ui) = radar_ui {
+                merge_radar_ui(&mut app.radar_ui, ui);
+            }
+        }
+    }
+}
+
+fn queue_full_refresh(
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
+    app: &AppState,
+    select_project: Option<String>,
+    notify_toast: bool,
+) {
+    let _ = refresh_tx.send(RefreshCmd::Full {
+        project: app.current_project_name(),
+        include_env: !app.env_editor.dirty,
+        select_project,
+        notify_toast,
+    });
+}
+
+fn queue_project_refresh(refresh_tx: &mpsc::UnboundedSender<RefreshCmd>, app: &AppState) {
+    if let Some(project) = app.current_project_name() {
+        let _ = refresh_tx.send(RefreshCmd::ProjectOnly {
+            project,
+            include_env: !app.env_editor.dirty,
+        });
+    }
+}
+
 /// Run the interactive Ratatui TUI connected to the daemon Unix socket.
 pub async fn run_tui(socket_path: PathBuf) -> Result<()> {
     let mut rpc = DaemonClient::connect(&socket_path).await?;
     let mut ev_client = DaemonClient::connect(&socket_path).await?;
     let _ = ev_client.call(RpcRequest::SubscribeEvents).await;
+
+    // Dedicated daemon event listener task so the main loop never stalls waiting on frames.
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<RpcEvent>();
+    tokio::spawn(async move {
+        while let Ok(Some(frame)) = ev_client.next_frame().await {
+            if let ServerFrame::Event(ev) = frame {
+                if ev_tx.send(ev).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    // Dedicated background refresh worker so periodic & on-demand status RPCs never block input.
+    let (refresh_tx, refresh_rx) = mpsc::unbounded_channel::<RefreshCmd>();
+    let (update_tx, mut update_rx) = mpsc::unbounded_channel::<BgUpdate>();
+    spawn_refresh_worker(socket_path, refresh_rx, update_tx);
 
     // Install panic hook to restore terminal cleanly
     let orig_hook = std::panic::take_hook();
@@ -1079,84 +1629,105 @@ pub async fn run_tui(socket_path: PathBuf) -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
 
     let mut app = AppState::default();
-    refresh_all(&mut rpc, &mut app).await;
+    queue_full_refresh(&refresh_tx, &app, None, false);
 
-    // Auto-reattach if currently selected project already has a running job (SSH-drop resilience!)
-    if let Some(p) = app.projects.get(app.selected_project).cloned() {
-        if let Some(jid) = p.running_job_id {
-            attach_job_log(&mut rpc, &mut app, jid).await;
-            app.tab = MainTab::Logs;
-            app.toast = format!("Reattached to running job #{} on '{}'", jid, p.name);
-        }
-    }
-
-    let mut refresh_tick = tokio::time::interval(Duration::from_secs(5));
+    let mut initial_reattach_done = false;
+    let mut last_light_refresh = Instant::now();
+    let mut last_countdown_tick = Instant::now();
     let mut mouse_enabled = true;
+    let mut dirty = true;
 
     loop {
-        terminal.draw(|f| app.render(f))?;
+        if dirty {
+            terminal.draw(|f| app.render(f))?;
+            dirty = false;
+        }
         if app.should_quit {
             break;
         }
 
-        // Poll terminal input cleanly without starving daemon event stream
-        if event::poll(Duration::from_millis(50))? {
-            match event::read()? {
-                Event::Key(key) => {
-                    handle_key(&mut rpc, &mut app, key, &mut mouse_enabled).await;
-                }
-                Event::Mouse(mouse) => {
-                    handle_mouse(&mut rpc, &mut app, mouse).await;
-                }
-                _ => {}
-            }
-        }
-
-        // Drain any pending daemon events (non-blocking timeout)
-        while let Ok(Ok(Some(frame))) =
-            tokio::time::timeout(Duration::from_millis(5), ev_client.next_frame()).await
-        {
-            if let ServerFrame::Event(ev) = frame {
-                match ev {
-                    RpcEvent::JobLogLine { job_id, line, .. } => {
-                        if app.log_view.job_id == Some(job_id) {
-                            app.log_view.push_line(line);
+        // Wait briefly for input, then drain every queued terminal event before redrawing once.
+        if event::poll(Duration::from_millis(16))? {
+            loop {
+                match event::read()? {
+                    Event::Key(key) => {
+                        handle_key(&mut rpc, &refresh_tx, &mut app, key, &mut mouse_enabled).await;
+                        dirty = true;
+                    }
+                    Event::Mouse(mouse) => {
+                        if handle_mouse(&refresh_tx, &mut app, mouse) {
+                            dirty = true;
                         }
                     }
-                    RpcEvent::JobFinished {
-                        job_id,
-                        project,
-                        status,
-                        summary,
-                    } => {
-                        if app.log_view.job_id == Some(job_id) {
-                            app.log_view.finished = true;
-                        }
-                        app.toast =
-                            format!("Job #{} on '{}' {}: {}", job_id, project, status, summary);
-                        refresh_all(&mut rpc, &mut app).await;
+                    Event::Resize(_, _) => {
+                        dirty = true;
                     }
-                    RpcEvent::ProjectStatusUpdated(_) => {
-                        refresh_all(&mut rpc, &mut app).await;
-                    }
+                    _ => {}
+                }
+                if app.should_quit || !event::poll(Duration::from_millis(0))? {
+                    break;
                 }
             }
         }
 
-        if tokio::time::timeout(Duration::from_millis(1), refresh_tick.tick())
-            .await
-            .is_ok()
-        {
-            // Light background status refresh (don't clobber dirty .env editor!)
-            if let Ok(RpcResponse::ServerStatus(st)) = rpc.call(RpcRequest::ServerStatus).await {
-                app.server_status = Some(st);
-            }
-            if let Ok(RpcResponse::Projects(projs)) = rpc.call(RpcRequest::ListProjects).await {
-                app.projects = projs;
-                if app.selected_project >= app.projects.len() {
-                    app.selected_project = app.projects.len().saturating_sub(1);
+        // Drain any live daemon events immediately (non-blocking).
+        while let Ok(ev) = ev_rx.try_recv() {
+            match ev {
+                RpcEvent::JobLogLine { job_id, line, .. } => {
+                    if app.log_view.job_id == Some(job_id) {
+                        app.log_view.push_line(line);
+                        dirty = true;
+                    }
+                }
+                RpcEvent::JobFinished {
+                    job_id,
+                    project,
+                    status,
+                    summary,
+                } => {
+                    if app.log_view.job_id == Some(job_id) {
+                        app.log_view.finished = true;
+                    }
+                    app.toast = format!("Job #{} on '{}' {}: {}", job_id, project, status, summary);
+                    queue_full_refresh(&refresh_tx, &app, None, false);
+                    dirty = true;
+                }
+                RpcEvent::ProjectStatusUpdated(_) => {
+                    queue_full_refresh(&refresh_tx, &app, None, false);
                 }
             }
+        }
+
+        // Apply any completed background refresh snapshots.
+        while let Ok(update) = update_rx.try_recv() {
+            apply_bg_update(&mut app, update);
+            dirty = true;
+
+            // Auto-reattach once on initial load if selected project already has a running job.
+            if !initial_reattach_done && !app.projects.is_empty() {
+                initial_reattach_done = true;
+                if let Some(p) = app.projects.get(app.selected_project).cloned() {
+                    if let Some(jid) = p.running_job_id {
+                        attach_job_log(&mut rpc, &mut app, jid).await;
+                        app.tab = MainTab::Logs;
+                        app.toast = format!("Reattached to running job #{} on '{}'", jid, p.name);
+                        dirty = true;
+                    }
+                }
+            }
+        }
+
+        // Queue a non-blocking background status poll every 5 seconds.
+        if last_light_refresh.elapsed() >= Duration::from_secs(5) {
+            last_light_refresh = Instant::now();
+            let _ = refresh_tx.send(RefreshCmd::Light);
+        }
+
+        // Keep live KEV countdown timer ticking once per second when visible.
+        if app.has_active_kev_countdown() && last_countdown_tick.elapsed() >= Duration::from_secs(1)
+        {
+            last_countdown_tick = Instant::now();
+            dirty = true;
         }
     }
 
@@ -1168,97 +1739,6 @@ pub async fn run_tui(socket_path: PathBuf) -> Result<()> {
     )?;
     terminal.show_cursor()?;
     Ok(())
-}
-
-async fn refresh_all(rpc: &mut DaemonClient, app: &mut AppState) {
-    if let Ok(RpcResponse::ServerStatus(st)) = rpc.call(RpcRequest::ServerStatus).await {
-        app.server_status = Some(st);
-    }
-    if let Ok(RpcResponse::Projects(projs)) = rpc.call(RpcRequest::ListProjects).await {
-        app.projects = projs;
-        if app.selected_project >= app.projects.len() {
-            app.selected_project = app.projects.len().saturating_sub(1);
-        }
-    }
-    refresh_selected_project(rpc, app).await;
-}
-
-async fn refresh_selected_project(rpc: &mut DaemonClient, app: &mut AppState) {
-    let Some(proj) = app.current_project_name() else {
-        app.detail = None;
-        app.jobs.clear();
-        app.backups.clear();
-        return;
-    };
-    if let Ok(RpcResponse::ProjectDetail(d)) = rpc
-        .call(RpcRequest::GetProject {
-            project: proj.clone(),
-        })
-        .await
-    {
-        app.detail = Some(*d);
-    }
-    if !app.env_editor.dirty {
-        if let Ok(RpcResponse::EnvSnapshot(snap)) = rpc
-            .call(RpcRequest::GetEnv {
-                project: proj.clone(),
-            })
-            .await
-        {
-            app.env_editor.load(snap);
-        }
-    }
-    if let Ok(RpcResponse::Jobs(jobs)) = rpc
-        .call(RpcRequest::ListJobs {
-            project: Some(proj.clone()),
-            limit: 50,
-        })
-        .await
-    {
-        app.jobs = jobs;
-        app.selected_job = app.selected_job.min(app.jobs.len().saturating_sub(1));
-    }
-    if let Ok(RpcResponse::Backups(bkps)) = rpc
-        .call(RpcRequest::ListBackups {
-            project: proj.clone(),
-        })
-        .await
-    {
-        app.backups = bkps;
-        app.selected_backup = app.selected_backup.min(app.backups.len().saturating_sub(1));
-    }
-    if let Ok(RpcResponse::RollbackTags(tags)) = rpc
-        .call(RpcRequest::ListRollbackTags {
-            project: proj.clone(),
-        })
-        .await
-    {
-        app.rollback_tags = tags;
-    }
-    if let Ok(RpcResponse::Tasks(tasks)) = rpc
-        .call(RpcRequest::ListTasks {
-            project: proj.clone(),
-        })
-        .await
-    {
-        app.tasks = tasks;
-    }
-    if let Ok(RpcResponse::Steps(steps)) = rpc
-        .call(RpcRequest::ListSteps {
-            project: proj.clone(),
-        })
-        .await
-    {
-        app.steps = steps;
-    }
-    if let Ok(RpcResponse::RadarStatus(reports)) =
-        rpc.call(RpcRequest::GetRadarStatus { project: None }).await
-    {
-        app.radar_reports = reports;
-    }
-    if let Ok(RpcResponse::RadarUiStatus(ui)) = rpc.call(RpcRequest::GetRadarUiStatus).await {
-        app.radar_ui = ui;
-    }
 }
 
 async fn attach_job_log(rpc: &mut DaemonClient, app: &mut AppState, job_id: i64) {
@@ -1273,35 +1753,66 @@ async fn attach_job_log(rpc: &mut DaemonClient, app: &mut AppState, job_id: i64)
     }
 }
 
-async fn handle_mouse(rpc: &mut DaemonClient, app: &mut AppState, mouse: MouseEvent) {
+fn handle_mouse(
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
+    app: &mut AppState,
+    mouse: MouseEvent,
+) -> bool {
     match mouse.kind {
         MouseEventKind::ScrollUp => match app.tab {
-            MainTab::Logs => app.log_view.scroll_up(3),
-            MainTab::Env => app.env_editor.select_prev(),
+            MainTab::Logs => {
+                app.log_view.scroll_up(3);
+                true
+            }
+            MainTab::Env => {
+                app.env_editor.select_prev();
+                true
+            }
             MainTab::Jobs => {
                 app.selected_job = app.selected_job.saturating_sub(1);
+                true
             }
             MainTab::Ops => {
                 app.selected_backup = app.selected_backup.saturating_sub(1);
+                true
             }
             MainTab::Radar => {
                 app.selected_advisory = app.selected_advisory.saturating_sub(1);
+                true
             }
-            _ => {}
+            _ => false,
         },
         MouseEventKind::ScrollDown => match app.tab {
-            MainTab::Logs => app.log_view.scroll_down(3),
-            MainTab::Env => app.env_editor.select_next(),
+            MainTab::Logs => {
+                app.log_view.scroll_down(3);
+                true
+            }
+            MainTab::Env => {
+                app.env_editor.select_next();
+                true
+            }
             MainTab::Jobs if !app.jobs.is_empty() => {
                 app.selected_job = (app.selected_job + 1).min(app.jobs.len() - 1);
+                true
             }
             MainTab::Ops if !app.backups.is_empty() => {
                 app.selected_backup = (app.selected_backup + 1).min(app.backups.len() - 1);
+                true
             }
             MainTab::Radar => {
-                app.selected_advisory = app.selected_advisory.saturating_add(1);
+                let count = app
+                    .current_project_name()
+                    .and_then(|proj| app.radar_reports.iter().find(|r| r.project == proj))
+                    .map(|r| r.advisories.len())
+                    .unwrap_or(0);
+                if count > 0 {
+                    app.selected_advisory = (app.selected_advisory + 1).min(count - 1);
+                    true
+                } else {
+                    false
+                }
             }
-            _ => {}
+            _ => false,
         },
         MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
             let r = app.last_sidebar_rect;
@@ -1313,17 +1824,21 @@ async fn handle_mouse(rpc: &mut DaemonClient, app: &mut AppState, mouse: MouseEv
                 let idx = (mouse.row - r.y - 1) as usize;
                 if idx < app.projects.len() && idx != app.selected_project {
                     app.selected_project = idx;
+                    app.selected_advisory = 0;
                     app.env_editor.dirty = false;
-                    refresh_selected_project(rpc, app).await;
+                    queue_project_refresh(refresh_tx, app);
+                    return true;
                 }
             }
+            false
         }
-        _ => {}
+        _ => false,
     }
 }
 
 async fn handle_key(
     rpc: &mut DaemonClient,
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
     app: &mut AppState,
     key: KeyEvent,
     mouse_enabled: &mut bool,
@@ -1335,7 +1850,7 @@ async fn handle_key(
 
     // 1. Onboard wizard modal
     if app.onboard.active {
-        handle_onboard_key(rpc, app, key).await;
+        handle_onboard_key(rpc, refresh_tx, app, key).await;
         return;
     }
 
@@ -1344,7 +1859,7 @@ async fn handle_key(
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => {
                 app.confirm = None;
-                execute_confirmed_action(rpc, app, action).await;
+                execute_confirmed_action(rpc, refresh_tx, app, action).await;
             }
             KeyCode::Char('n') | KeyCode::Esc => {
                 app.confirm = None;
@@ -1417,7 +1932,7 @@ async fn handle_key(
 
     // 4. .env Editor modals
     if app.tab == MainTab::Env && app.env_editor.modal != EnvModal::None {
-        handle_env_modal_key(rpc, app, key).await;
+        handle_env_modal_key(rpc, refresh_tx, app, key).await;
         return;
     }
 
@@ -1483,16 +1998,18 @@ async fn handle_key(
                 } else {
                     app.selected_project - 1
                 };
+                app.selected_advisory = 0;
                 app.env_editor.dirty = false;
-                refresh_selected_project(rpc, app).await;
+                queue_project_refresh(refresh_tx, app);
             }
             return;
         }
         KeyCode::Char(']') => {
             if !app.projects.is_empty() {
                 app.selected_project = (app.selected_project + 1) % app.projects.len();
+                app.selected_advisory = 0;
                 app.env_editor.dirty = false;
-                refresh_selected_project(rpc, app).await;
+                queue_project_refresh(refresh_tx, app);
             }
             return;
         }
@@ -1501,8 +2018,8 @@ async fn handle_key(
             return;
         }
         KeyCode::Char('r') if app.tab != MainTab::Env && app.tab != MainTab::Radar => {
-            refresh_all(rpc, app).await;
-            app.toast = "Refreshed status.".into();
+            app.toast = "Refreshing status...".into();
+            queue_full_refresh(refresh_tx, app, None, true);
             return;
         }
         _ => {}
@@ -1709,7 +2226,7 @@ async fn handle_key(
                         match rpc.call(RpcRequest::StopPgweb { project: proj }).await {
                             Ok(RpcResponse::Ok { message }) => {
                                 app.toast = message;
-                                refresh_all(rpc, app).await;
+                                queue_full_refresh(refresh_tx, app, None, false);
                             }
                             Err(e) => app.toast = format!("pgweb stop failed: {}", e),
                             _ => {}
@@ -1785,7 +2302,7 @@ async fn handle_key(
                     {
                         Ok(RpcResponse::Ok { message }) => {
                             app.toast = message;
-                            refresh_all(rpc, app).await;
+                            queue_full_refresh(refresh_tx, app, None, false);
                         }
                         Err(e) => app.toast = format!("Cancel failed: {}", e),
                         _ => {}
@@ -1825,7 +2342,12 @@ async fn handle_key(
     }
 }
 
-async fn handle_env_modal_key(rpc: &mut DaemonClient, app: &mut AppState, key: KeyEvent) {
+async fn handle_env_modal_key(
+    rpc: &mut DaemonClient,
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
+    app: &mut AppState,
+    key: KeyEvent,
+) {
     match &mut app.env_editor.modal {
         EnvModal::EditValue { buffer, .. } => match key.code {
             KeyCode::Esc => app.env_editor.modal = EnvModal::None,
@@ -1880,7 +2402,7 @@ async fn handle_env_modal_key(rpc: &mut DaemonClient, app: &mut AppState, key: K
                                     ""
                                 }
                             );
-                            refresh_all(rpc, app).await;
+                            queue_full_refresh(refresh_tx, app, None, false);
                         }
                         Err(e) => app.toast = format!("Failed to save .env: {}", e),
                         _ => {}
@@ -1893,7 +2415,12 @@ async fn handle_env_modal_key(rpc: &mut DaemonClient, app: &mut AppState, key: K
     }
 }
 
-async fn handle_onboard_key(rpc: &mut DaemonClient, app: &mut AppState, key: KeyEvent) {
+async fn handle_onboard_key(
+    rpc: &mut DaemonClient,
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
+    app: &mut AppState,
+    key: KeyEvent,
+) {
     match key.code {
         KeyCode::Esc => app.onboard.close(),
         KeyCode::Tab | KeyCode::Down => {
@@ -1956,13 +2483,7 @@ async fn handle_onboard_key(rpc: &mut DaemonClient, app: &mut AppState, key: Key
                             .and_then(|p| p.project_name.clone());
                         app.onboard.close();
                         app.toast = message;
-                        refresh_all(rpc, app).await;
-                        if let Some(n) = new_name {
-                            if let Some(idx) = app.projects.iter().position(|p| p.name == n) {
-                                app.selected_project = idx;
-                                refresh_selected_project(rpc, app).await;
-                            }
-                        }
+                        queue_full_refresh(refresh_tx, app, new_name, false);
                         app.tab = MainTab::Env;
                     }
                     Err(e) => app.toast = format!("Add failed: {}", e),
@@ -2033,6 +2554,7 @@ async fn open_update_plan_confirm(
 
 async fn execute_confirmed_action(
     rpc: &mut DaemonClient,
+    refresh_tx: &mpsc::UnboundedSender<RefreshCmd>,
     app: &mut AppState,
     action: ConfirmAction,
 ) {
@@ -2102,7 +2624,7 @@ async fn execute_confirmed_action(
             {
                 Ok(RpcResponse::Ok { message }) => {
                     app.toast = message;
-                    refresh_all(rpc, app).await;
+                    queue_full_refresh(refresh_tx, app, None, false);
                 }
                 Err(e) => app.toast = format!("Remove failed: {}", e),
                 _ => {}
@@ -2119,7 +2641,7 @@ async fn execute_confirmed_action(
             {
                 Ok(RpcResponse::Ok { message }) => {
                     app.toast = message;
-                    refresh_all(rpc, app).await;
+                    queue_full_refresh(refresh_tx, app, None, false);
                 }
                 Err(e) => app.toast = format!("Maintenance toggle failed: {}", e),
                 _ => {}
@@ -2286,5 +2808,97 @@ mod tests {
             .collect();
         assert!(modal_text.contains("Update Plan & Confirm"));
         assert!(modal_text.contains("replace=true"));
+    }
+
+    #[test]
+    fn renders_clean_radar_empty_state_and_active_web_hud() {
+        let mut app = AppState {
+            tab: MainTab::Radar,
+            ..Default::default()
+        };
+        app.projects.push(ProjectSummary {
+            name: "hut-start".into(),
+            git_url: "https://example.com/hut-start.git".into(),
+            branch: "main".into(),
+            current_sha: Some("f1ff327".into()),
+            deployed_sha: Some("f1ff327".into()),
+            last_deployed_at: None,
+            incoming_commits: 0,
+            dirty_git: false,
+            env_apply_needed: false,
+            env_errors: 0,
+            pending_steps: 0,
+            running_job_id: None,
+            running_action: None,
+            services: vec![],
+            health_checks: vec![],
+            last_backup_at: None,
+            last_verify_ok: Some(true),
+            cert_days_remaining: Some(133),
+            pgweb_url: None,
+            radar_max_score: Some(0.0),
+            radar_has_kev: false,
+            maintenance_active: false,
+        });
+        app.radar_reports.push(RadarReport {
+            project: "hut-start".into(),
+            checked_at: chrono::Utc::now(),
+            max_score: 0.0,
+            has_kev: false,
+            maintenance_active: false,
+            maintenance_reason: None,
+            maintenance_grace_until: None,
+            scanner_warnings: vec![],
+            advisories: vec![],
+            ignored_count: 0,
+            expired_ignores: vec![],
+        });
+        app.radar_ui = Some(RadarUiSessionInfo {
+            url: "http://127.0.0.1:18981".into(),
+            port: 18981,
+            launch_url: Some("http://127.0.0.1:18981/?token=secret".into()),
+            ssh_tunnel_hint: "ssh -L 18981:127.0.0.1:18981 server".into(),
+            expires_at: chrono::Utc::now() + chrono::Duration::minutes(55),
+        });
+
+        let backend = TestBackend::new(120, 32);
+        let mut term = Terminal::new(backend).unwrap();
+        term.draw(|f| app.render(f)).unwrap();
+
+        let text: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("All clear"));
+        assert!(text.contains("no active high or critical production advisories."));
+        assert!(text.contains("http://127.0.0.1:18981/?token=secret"));
+        assert!(text.contains("ssh -L 18981:127.0.0.1:18981 server"));
+    }
+
+    #[test]
+    fn merge_radar_ui_preserves_one_time_launch_url_for_same_session() {
+        let expires = chrono::Utc::now() + chrono::Duration::minutes(50);
+        let mut current = Some(RadarUiSessionInfo {
+            url: "http://127.0.0.1:18981".into(),
+            port: 18981,
+            launch_url: Some("http://127.0.0.1:18981/?token=abc".into()),
+            ssh_tunnel_hint: "ssh -L 18981:127.0.0.1:18981 server".into(),
+            expires_at: expires,
+        });
+        let poll_update = Some(RadarUiSessionInfo {
+            url: "http://127.0.0.1:18981".into(),
+            port: 18981,
+            launch_url: None,
+            ssh_tunnel_hint: "ssh -L 18981:127.0.0.1:18981 server".into(),
+            expires_at: expires,
+        });
+        merge_radar_ui(&mut current, poll_update);
+        assert_eq!(
+            current.as_ref().and_then(|u| u.launch_url.as_deref()),
+            Some("http://127.0.0.1:18981/?token=abc")
+        );
     }
 }
