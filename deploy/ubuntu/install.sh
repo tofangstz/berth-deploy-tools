@@ -16,7 +16,10 @@ BIN_SRC="${1:-}"
 INSTALL_BIN="/usr/local/bin/berth-deploy"
 SYMLINK_BIN="/usr/local/bin/berth"
 LEGACY_SYMLINK_BIN="/usr/local/bin/bdt"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: Docker is not installed. Install Docker Engine + docker compose plugin first." >&2
@@ -38,9 +41,10 @@ if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
   echo "Added user '${SUDO_USER}' to group 'berth' (re-login or run 'newgrp berth' for socket access)."
 fi
 
-# 2. Install binary
+# 2. Install binary (atomic swap via .tmp to avoid ETXTBSY while daemon is running)
 if [[ -n "${BIN_SRC}" ]]; then
-  install -m 0755 "${BIN_SRC}" "${INSTALL_BIN}"
+  install -m 0755 "${BIN_SRC}" "${INSTALL_BIN}.tmp"
+  mv "${INSTALL_BIN}.tmp" "${INSTALL_BIN}"
 else
   ARCH="$(uname -m)"
   case "${ARCH}" in
@@ -65,7 +69,7 @@ fi
 # 3. Create directories & default config
 install -d -o berth -g berth -m 0750 /etc/berth-deploy-tools /var/lib/berth-deploy-tools /srv/berth
 if [[ ! -f /etc/berth-deploy-tools/server.jsonc ]]; then
-  if [[ -f "${SCRIPT_DIR}/server.example.jsonc" ]]; then
+  if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/server.example.jsonc" ]]; then
     install -o berth -g berth -m 0640 "${SCRIPT_DIR}/server.example.jsonc" /etc/berth-deploy-tools/server.jsonc
   else
     cat <<'EOF' >/etc/berth-deploy-tools/server.jsonc
@@ -81,8 +85,8 @@ fi
 # 4. Ensure shared external Docker network exists
 docker network inspect berth_edge >/dev/null 2>&1 || docker network create berth_edge >/dev/null
 
-# 5. Install and start systemd unit
-if [[ -f "${SCRIPT_DIR}/berth-deploy-tools.service" ]]; then
+# 5. Install and start/restart systemd unit
+if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/berth-deploy-tools.service" ]]; then
   install -m 0644 "${SCRIPT_DIR}/berth-deploy-tools.service" /etc/systemd/system/berth-deploy-tools.service
 else
   curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/deploy/ubuntu/berth-deploy-tools.service" \
@@ -91,7 +95,8 @@ else
 fi
 
 systemctl daemon-reload
-systemctl enable --now berth-deploy-tools.service
+systemctl enable berth-deploy-tools.service
+systemctl restart berth-deploy-tools.service
 
 echo ""
 echo "berth-deploy-tools installed and running!"
